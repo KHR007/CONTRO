@@ -20,48 +20,80 @@ export async function api(req,db){
  const run=(sql,...args)=>q(sql,...args).run()
  const token=(req.headers.get('cookie')||'').match(/(?:^|;\s*)contro_sid=([0-9a-f]{64})(?:;|$)/)?.[1]||''
  const now=Math.floor(Date.now()/1000)
- const me=token?await first('SELECT u.id,login,nick,bio FROM users u JOIN sessions s ON s.uid=u.id WHERE s.token=? AND s.expires>?',await digest(token),now):null
- const uid=me?.id||0
- const account=()=>{if(!uid)err('로그인이 필요합니다.',401)}
+ const me=token?await first('SELECT u.id,login,nick FROM users u JOIN sessions s ON s.uid=u.id WHERE s.token=? AND s.expires>?',await digest(token),now):null
+ const guestToken=(req.headers.get('cookie')||'').match(/(?:^|;\s*)contro_guest=([0-9a-f]{64})(?:;|$)/)?.[1]
+ const guest=!me&&guestToken?await first('SELECT id FROM users WHERE guest_key=?',await digest(guestToken)):null
+ const uid=me?.id||guest?.id||0
+ const account=()=>{if(!me)err('로그인이 필요합니다.',401)}
  const cookie=(s,ttl)=>'contro_sid='+s+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+ttl+(url.protocol==='https:'?'; Secure':'')
  const session=async(id)=>{const key=random(32);await run('INSERT INTO sessions VALUES(?,?,?)',await digest(key),id,now+2592000);return json({ok:true},{'set-cookie':cookie(key,2592000)})}
- const base='SELECT p.*,COALESCE(u.nick,\'CONTRO 편집부\') author,(SELECT COUNT(*) FROM ballots WHERE pid=p.id) votes,(SELECT COUNT(*) FROM comments WHERE pid=p.id) comments,(SELECT COUNT(*) FROM reactions WHERE pid=p.id AND val=1) up,(SELECT COUNT(*) FROM reactions WHERE pid=p.id AND val=-1) down FROM posts p LEFT JOIN users u ON u.id=p.uid '
- const post=row=>({...row,choices:JSON.parse(row.choices),mine:uid!==0&&row.uid===uid})
+ const base='SELECT p.*,CASE WHEN u.guest_key IS NOT NULL THEN \'익명\' ELSE COALESCE(u.nick,\'CONTRO 편집부\') END author,CASE WHEN length(u.photo)>0 THEN u.id END avatar,(SELECT COUNT(*) FROM ballots WHERE pid=p.id) votes,(SELECT COUNT(*) FROM comments WHERE pid=p.id) comments,(SELECT COUNT(*) FROM reactions WHERE pid=p.id AND val=1) up,(SELECT COUNT(*) FROM reactions WHERE pid=p.id AND val=-1) down FROM posts p LEFT JOIN users u ON u.id=p.uid '
+ const post=({uid:authorId,...row})=>({...row,choices:JSON.parse(row.choices),mine:uid!==0&&authorId===uid})
  if(req.method==='GET'){
   if(path==='feed'){
    if(!await first('SELECT id FROM posts WHERE id=-1'))await db.batch(seed.map(([id,title,body,cat,kind,opts])=>q('INSERT OR IGNORE INTO posts(id,title,body,cat,kind,choices) VALUES(?,?,?,?,?,?)',id,title,body,cat,kind,JSON.stringify(opts))))
-   return json({me,categories,posts:(await all(base+'ORDER BY p.created DESC,p.id DESC')).map(post)})
+   return json({me,guest:!!guest,categories,posts:(await all(base+'ORDER BY p.created DESC,p.id DESC')).map(post)})
   }
-  if(path==='profile'){account();return json({me,history:await all('SELECT h.choice,h.created,p.title,p.choices,p.id FROM history h JOIN posts p ON p.id=h.pid WHERE h.uid=? ORDER BY h.id DESC LIMIT 100',uid)})}
+  if(path==='avatar'){
+   const pic=await first("SELECT photo FROM users WHERE id=? AND photo<>''",Number(url.searchParams.get('id')))
+   if(!pic)err('사진이 없습니다.',404)
+   return new Response(Uint8Array.from(atob(pic.photo),c=>c.charCodeAt(0)),{headers:{'content-type':'image/jpeg','x-content-type-options':'nosniff','cache-control':'no-store'}})
+  }
+  if(path==='profile'){account();const info=await first('SELECT details,length(photo)>0 hasPhoto FROM users WHERE id=?',uid);return json({me:{...me,...JSON.parse(info.details),avatar:info.hasPhoto?uid:null},history:await all('SELECT h.choice,h.created,p.title,p.choices,p.id FROM history h JOIN posts p ON p.id=h.pid WHERE h.uid=? ORDER BY h.id DESC LIMIT 100',uid)})}
   if(path==='post'){
    const id=Number(url.searchParams.get('id')),raw=await first(base+'WHERE p.id=?',id);if(!raw)err('게시글을 찾을 수 없습니다.',404)
    return json({post:post(raw),mine:await first('SELECT choice,public FROM ballots WHERE pid=? AND uid=?',id,uid),counts:await all('SELECT choice,count(*) n FROM ballots WHERE pid=? GROUP BY choice',id),
     days:await all('SELECT date(created) day,count(*) n FROM history WHERE pid=? GROUP BY day ORDER BY day DESC LIMIT 7',id),
     reaction:(await first('SELECT val FROM reactions WHERE pid=? AND uid=?',id,uid))?.val||0,
-    comments:await all('SELECT c.id,c.parent,c.body,c.created,u.nick, c.uid=? mine,CASE WHEN b.public=1 THEN b.choice END stance FROM comments c JOIN users u ON u.id=c.uid LEFT JOIN ballots b ON b.pid=c.pid AND b.uid=c.uid WHERE c.pid=? ORDER BY c.id',uid,id),
-    rankings:await all('SELECT nick,ranks,r.uid=? mine FROM rankings r JOIN users u ON u.id=r.uid WHERE r.pid=? ORDER BY nick',uid,id)})
+    comments:await all('SELECT c.id,c.parent,c.body,c.created,CASE WHEN u.guest_key IS NULL THEN u.nick ELSE \'익명\' END nick,CASE WHEN length(u.photo)>0 THEN u.id END avatar,c.uid=? mine,CASE WHEN b.public=1 THEN b.choice END stance FROM comments c JOIN users u ON u.id=c.uid LEFT JOIN ballots b ON b.pid=c.pid AND b.uid=c.uid WHERE c.pid=? ORDER BY c.id',uid,id),
+    rankings:await all('SELECT CASE WHEN u.guest_key IS NULL THEN u.nick ELSE \'익명\' END nick,ranks,r.uid=? mine FROM rankings r JOIN users u ON u.id=r.uid WHERE r.pid=? ORDER BY nick',uid,id)})
   }
   err('주소를 확인해 주세요.',404)
  }
  if(req.method!=='POST'||!req.headers.get('content-type')?.startsWith('application/json')||(req.headers.get('origin')&&req.headers.get('origin')!==url.origin))err('요청을 확인해 주세요.',403)
- const raw=await req.text();if(raw.length>24000)err('내용이 너무 깁니다.')
+ const raw=await req.text();if(raw.length>(path==='profile'?146000:24000))err('내용이 너무 깁니다.')
  let d;try{d=JSON.parse(raw)}catch{err('입력 형식을 확인해 주세요.')}if(!d||typeof d!=='object')err('잘못된 요청입니다.')
+ if(path==='guest'){
+  if(uid)return json({ok:true})
+  const key=random(32),hash=await digest(key)
+  await run('INSERT INTO users(login,nick,guest_key) VALUES(?,?,?)','@guest:'+hash,'@guest:'+hash,hash)
+  return json({ok:true},{'set-cookie':'contro_guest='+key+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000'+(url.protocol==='https:'?'; Secure':'')})
+ }
+ async function nicknameKey(nick,exclude=0){
+  const normalize=s=>s.normalize('NFKC').trim().toLowerCase(),key=normalize(nick)
+  if(!key||key==='익명'||key.startsWith('@guest:'))err('사용할 수 없는 닉네임입니다.')
+  const legacy=await all('SELECT nick FROM users WHERE nick_key IS NULL AND guest_key IS NULL AND id<>?',exclude)
+  if(legacy.some(row=>normalize(row.nick)===key))err('이미 사용 중인 닉네임입니다.',409)
+  return key
+ }
  if(path==='join'||path==='login'){
   const login=clean(d.login,32).toLowerCase(),pw=clean(d.password,128)
   if(path==='join'){
    if(!/^[a-z0-9_]{3,32}$/.test(login)||pw.length<8)err('아이디는 영문·숫자·밑줄 3자 이상, 비밀번호는 8자 이상이어야 합니다.')
    const salt=random(16),nick=clean(d.nick,24)
-   const row=await first('INSERT INTO users(login,nick,salt,hash) VALUES(?,?,?,?) ON CONFLICT DO NOTHING RETURNING id',login,nick,salt,await derive(pw,salt));if(!row)err('이미 사용 중인 아이디 또는 닉네임입니다.',409);return session(row.id)
+   const row=await first('INSERT INTO users(login,nick,salt,hash,nick_key) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id',login,nick,salt,await derive(pw,salt),await nicknameKey(nick));if(!row)err('이미 사용 중인 아이디 또는 닉네임입니다.',409);return session(row.id)
   }
   const u=await first('SELECT * FROM users WHERE login=?',login)
-  if(!u||await derive(pw,u.salt)!==u.hash)err('아이디 또는 비밀번호를 확인해 주세요.',401);return session(u.id)
+  if(!u?.hash||await derive(pw,u.salt)!==u.hash)err('아이디 또는 비밀번호를 확인해 주세요.',401);return session(u.id)
  }
- account()
+ if(['profile','password','logout'].includes(path))account()
+ if(!uid)err('익명 참여를 시작하려면 쿠키를 허용해 주세요.',401)
  if(path==='logout'){await run('DELETE FROM sessions WHERE token=?',await digest(token));return json({ok:true},{'set-cookie':cookie('',0)})}
  if(path==='profile'){
-  let nick=clean(d.nick,24),bio=clean(d.bio,200,0)
-  if(await first('SELECT id FROM users WHERE nick=? AND id<>?',nick,uid))err('이미 사용 중인 닉네임입니다.')
-  await run('UPDATE users SET nick=?,bio=? WHERE id=?',nick,bio,uid);return json({ok:true})
+  const nick=clean(d.nick,24),key=await nicknameKey(nick,uid)
+  const interests=d.interests??[]
+  if(!Array.isArray(interests)||interests.some(i=>!categories.includes(i)))err('관심 분야를 확인해 주세요.')
+  const age=d.age==null||d.age===''?null:Number(d.age)
+  if(age!==null&&(!Number.isInteger(age)||age<0||age>130))err('나이를 확인해 주세요.')
+  const details=JSON.stringify({name:clean(d.name??'',60,0),age,job:clean(d.job??'',80,0),residence:clean(d.residence??'',100,0),interests:[...new Set(interests)]})
+  const photo=d.photo??null
+  if(photo!==null&&photo!==''){
+   if(typeof photo!=='string'||photo.length>140000||!/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(photo)||photo.length%4)err('사진 형식을 확인해 주세요.')
+   if(!atob(photo).endsWith('\xff\xd9'))err('JPEG 사진을 확인해 주세요.')
+  }
+  const changed=await first('UPDATE OR IGNORE users SET nick=?,nick_key=?,details=?,photo=COALESCE(?,photo) WHERE id=? RETURNING id',nick,key,details,photo,uid)
+  if(!changed)err('이미 사용 중인 닉네임입니다.',409)
+  return json({ok:true})
  }
  if(path==='password'){
   const u=await first('SELECT salt,hash FROM users WHERE id=?',uid)
