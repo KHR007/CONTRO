@@ -1,0 +1,382 @@
+"use strict";
+function pastedImages(event) {
+  return [...(event.clipboardData?.items||[])].filter(item=>item.kind==="file"&&item.type.startsWith("image/")).map(item=>item.getAsFile()).filter(Boolean);
+}
+function clipboardPictures(event) {
+  const files=pastedImages(event), clipboard=event.clipboardData;
+  const template=document.createElement("template");
+  template.innerHTML=clipboard.getData("text/html");
+  const htmlImages=[...template.content.querySelectorAll("img")].map(img=>img.getAttribute("src")||"").filter(src=>/^https:\/\/|^data:image\/gif;base64,/i.test(src));
+  const gifs=htmlImages.filter(src=>/\.gif(?:[?#]|$)|[?&]format=gif|^data:image\/gif/i.test(src));
+  const gifFiles=files.filter(file=>file.type==="image/gif");
+  return gifFiles.length?gifFiles:gifs.length?gifs:files.length?files:htmlImages;
+}
+async function mediaSource(source) {
+  if(typeof source==="string"){
+    if(source.startsWith("data:image/gif;base64,"))return source;
+    const address=new URL(source);
+    if(address.protocol==="https:"&&!address.username&&!address.password)return address.href;
+    throw new Error("HTTPS 이미지 주소나 이미지 파일을 붙여넣으세요.");
+  }
+  if(source.size>8000000)throw new Error("8MB 이하 파일을 선택하세요.");
+  if(source.type!=="image/gif")return localImage(source);
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(new Error("GIF를 읽지 못했습니다."));
+    reader.readAsDataURL(source);
+  });
+}
+function videoAddress(value) {
+  try {
+    const address=new URL(value);
+    if(!["http:","https:"].includes(address.protocol))return null;
+    const host=address.hostname.replace(/^www\./,"");
+    let id;
+    if(host==="youtu.be") id=address.pathname.split("/")[1];
+    if(["youtube.com","m.youtube.com"].includes(host)) id=address.searchParams.get("v")||address.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)/)?.[1];
+    if(id&&/^[A-Za-z0-9_-]{11}$/.test(id))return "https://www.youtube-nocookie.com/embed/"+id;
+    if(host==="vimeo.com"||host==="player.vimeo.com"){
+      id=address.pathname.match(/^\/(?:video\/)?(\d+)\/?$/)?.[1];
+      if(id)return "https://player.vimeo.com/video/"+id;
+    }
+  }catch{}
+  return null;
+}
+function bodyMarkup(body) {
+  return body.split("\n").map(line=>{
+    const source=videoAddress(line.trim());
+    if(!source)return esc(line);
+    return '<iframe class="video-embed" loading="lazy" title="동영상" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen src="'+esc(source)+'"></iframe><a href="'+esc(line.trim())+'" target="_blank" rel="noopener noreferrer">영상 원본 열기</a>';
+  }).join("\n");
+}
+function richMarkup(post) {
+  if(post.rich_body===null||post.rich_body===undefined)return bodyMarkup(post.body);
+  const template=document.createElement("template");
+  template.innerHTML=safeRich(post.rich_body);
+  template.content.querySelectorAll("img[data-asset]").forEach(image=>{
+    const source=post.images?.[Number(image.dataset.asset)];
+    if(!source){image.remove();return;}
+    image.referrerPolicy="no-referrer";image.loading="lazy";image.src=source;
+  });
+  for(const node of [...template.content.querySelectorAll("div,p"),template.content]){
+    for(const child of [...node.childNodes]){
+      if(child.nodeType!==Node.TEXT_NODE)continue;
+      if(!child.textContent.split("\n").some(line=>videoAddress(line.trim())))continue;
+      const bits=document.createElement("template");
+      bits.innerHTML=bodyMarkup(child.textContent);
+      child.replaceWith(bits.content);
+    }
+  }
+  return template.innerHTML;
+}
+function postEditorExtras(form,prior) {
+  const images=[...(prior?.images||[])], field=form.elements.body;
+  field.parentElement.outerHTML='<section class="compose-document"><div class="compose-toolbar"><button type="button" id="toolbarImage">이미지·동영상</button><button type="button" id="toolbarPoll">투표</button><label>크기<select id="editorSize"><option value="">선택</option><option>12px</option><option>14px</option><option>16px</option><option>19px</option><option>23px</option><option>29px</option><option>36px</option></select></label><details id="editorColor"><summary>글자 색</summary><div id="editorColorOptions"></div></details><button type="button" id="toolbarEmoji">이모티콘</button><div id="textAlignment" role="group" aria-label="문단 정렬"><button type="button" data-align="Left" aria-label="왼쪽 정렬" title="왼쪽 정렬">왼쪽</button><button type="button" data-align="Center" aria-label="가운데 정렬" title="가운데 정렬">가운데</button><button type="button" data-align="Right" aria-label="오른쪽 정렬" title="오른쪽 정렬">오른쪽</button></div></div><div id="emojiOptions" hidden></div><input id="postImageFiles" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden><div id="postEditor" contenteditable="true" role="textbox" aria-label="본문" aria-multiline="true"></div><p class="note editor-note">복사한 이미지·움짤과 YouTube·Vimeo 링크를 본문에 붙여넣을 수 있습니다.</p></section>';
+  const editor=$("postEditor"), status=form.querySelector("[role=status]"), file=$("postImageFiles");
+  if(prior?.rich_body!=null){
+    editor.innerHTML=safeRich(prior.rich_body);
+    editor.querySelectorAll("[data-asset]").forEach(image=>{image.src=images[Number(image.dataset.asset)];image.referrerPolicy="no-referrer";});
+  }else{
+    editor.innerText=prior?.body||"";
+    for(let i=0;i<images.length;i++){
+      const image=document.createElement("img");
+      image.dataset.asset=i;image.src=images[i];image.alt="";
+      image.referrerPolicy="no-referrer";editor.append(document.createElement("br"),image);
+    }
+  }
+  let selection;
+  function remember(){
+    const current=getSelection();
+    if(current.rangeCount&&editor.contains(current.anchorNode)&&editor.contains(current.focusNode))selection=current.getRangeAt(0).cloneRange();
+  }
+  ["keyup","mouseup","input","focusout"].forEach(type=>editor.addEventListener(type,remember));
+  function range(){
+    if(selection&&editor.contains(selection.startContainer))return selection.cloneRange();
+    const end=document.createRange();
+    end.selectNodeContents(editor);end.collapse(false);
+    return end;
+  }
+  function insert(node,target){
+    editor.focus();
+    target.deleteContents();target.insertNode(node);
+    target.setStartAfter(node);target.collapse(true);
+    getSelection().removeAllRanges();getSelection().addRange(target);remember();
+  }
+  function format(prop,value){
+    if(!value)return;
+    const target=range(), wrap=document.createElement("span");
+    wrap.style[prop]=value;
+    if(target.collapsed)wrap.textContent="\u200b";
+    else wrap.append(target.extractContents());
+    insert(wrap,target);
+    target.selectNodeContents(wrap);target.collapse(false);
+    getSelection().removeAllRanges();getSelection().addRange(target);remember();
+  }
+  const alignment=$("textAlignment");
+  alignment.onmousedown=event=>{if(event.target.closest("[data-align]"))event.preventDefault();};
+  alignment.onclick=event=>{
+    const button=event.target.closest("[data-align]");
+    if(!button)return;
+    const target=range();
+    editor.focus();getSelection().removeAllRanges();getSelection().addRange(target);
+    document.execCommand("justify"+button.dataset.align,false,null);
+    remember();
+  };
+  const size=$("editorSize"),color=$("editorColor");
+  size.onchange=()=>{format("fontSize",size.value);size.value="";};
+  const colors=[["검정","#000000"],["빨간색","#b32643"],["초록색","#23634f"],["파란색","#2956a6"],["보라색","#76469a"],["주황색","#ac5c00"],["노란색","#f2ca26"],["회색","#707770"]];
+  $("editorColorOptions").innerHTML=colors.map(([name,value])=>'<button type="button" data-color="'+value+'" style="color:'+value+'">'+name+'</button>').join("");
+  color.addEventListener("toggle",()=>{
+    if(!color.open)return;
+    const palette=$("editorColorOptions");
+    palette.style.removeProperty("--palette-offset");
+    const bounds=editor.closest(".compose-document").getBoundingClientRect();
+    const box=palette.getBoundingClientRect();
+    const offset=Math.max(bounds.left+6-box.left,0)-Math.max(box.right-bounds.right+6,0);
+    palette.style.setProperty("--palette-offset",offset+"px");
+  });
+  $("editorColorOptions").onclick=event=>{
+    const option=event.target.closest("[data-color]");
+    if(option){color.open=false;format("color",option.dataset.color);}
+  };
+  const emojis=$("emojiOptions");
+  emojis.innerHTML=[..."😀😂👏⚽🔥🏆👍🎉😮"].map(symbol=>'<button type="button">'+symbol+'</button>').join("");
+  $("toolbarEmoji").onclick=()=>{emojis.hidden=!emojis.hidden;};
+  emojis.onclick=event=>{
+    if(event.target.tagName==="BUTTON"){insert(document.createTextNode(event.target.textContent),range());emojis.hidden=true;}
+  };
+  $("toolbarImage").onclick=()=>file.click();
+  async function append(sources,target){
+    try{
+      for(const source of sources){
+        if(editor.querySelectorAll("[data-asset]").length>=8)throw new Error("본문 이미지는 최대 8개입니다.");
+        const data=await mediaSource(source);
+        if(!editor.isConnected)return;
+        const image=document.createElement("img");
+        image.dataset.asset=images.push(data)-1;image.src=data;image.alt="";
+        image.referrerPolicy="no-referrer";insert(image,target);
+      }
+      status.textContent="";
+    }catch(error){status.textContent=error.message;}
+  }
+  editor.addEventListener("paste",event=>{
+    const sources=clipboardPictures(event), clipboard=event.clipboardData;
+    event.preventDefault();remember();
+    if(sources.length){void append(sources,range());return;}
+    const plain=clipboard.getData("text/plain");
+    if(plain)insert(document.createTextNode(plain),range());
+  });
+  file.onchange=event=>{void append([...event.target.files],range());event.target.value="";};
+  form.querySelector(".compose-document").insertAdjacentHTML("afterend",prior?.poll?
+    '<p class="note">게시된 투표의 항목과 질문은 유지됩니다.</p>':
+    '<section id="pollEditor" hidden><h2>투표</h2><label>질문<input name="pollQuestion" maxlength="120"></label><div id="pollChoices"></div><button type="button" id="addPollChoice">선택지 추가</button><p class="note">최대 15개</p></section>');
+  $("toolbarPoll").disabled=!!prior?.poll;
+  if(!prior?.poll){
+    const poll=$("pollEditor"),choices=$("pollChoices"), add=$("addPollChoice");
+    $("toolbarPoll").onclick=()=>{poll.hidden=!poll.hidden;if(!poll.hidden)form.elements.pollQuestion.focus();};
+    function update(){
+      [...choices.children].forEach((row,i)=>{
+        const input=row.querySelector("input");
+        input.placeholder="선택지 "+(i+1);input.setAttribute("aria-label",input.placeholder);
+        row.querySelector("button").disabled=choices.children.length<=2;
+      });
+      add.disabled=choices.children.length>=15;
+    }
+    function appendChoice(){
+      if(choices.children.length>=15)return;
+      const row=document.createElement("div");
+      row.className="poll-choice";
+      row.innerHTML='<input name="pollChoice" maxlength="70"><button type="button">삭제</button>';
+      row.querySelector("button").onclick=()=>{if(choices.children.length>2){row.remove();update();}};
+      choices.append(row);update();
+    }
+    add.onclick=appendChoice;
+    appendChoice();appendChoice();
+  }
+  return (draft=false)=>{
+    const question=$("pollEditor")?.hidden?"":form.elements.pollQuestion?.value.trim();
+    const choices=$("pollEditor")?.hidden?[]:[...form.querySelectorAll('[name=pollChoice]')].map(input=>input.value.trim()).filter(Boolean);
+    if(!draft&&(question||choices.length)&&(!question||choices.length<2||choices.length>15||choices.some(x=>x.length>70)||new Set(choices.map(x=>x.toLowerCase())).size!==choices.length))
+      throw new Error("투표 질문과 서로 다른 선택지 2~15개를 입력하세요. 선택지는 70자 이내입니다.");
+    const clone=editor.cloneNode(true), included=[];
+    for(const image of clone.querySelectorAll("img")){
+      const source=images[Number(image.dataset.asset)];
+      if(!source){image.remove();continue;}
+      image.removeAttribute("src");image.dataset.asset=included.push(source)-1;
+    }
+    const body=editor.innerText.replaceAll("\u200b","").trim();
+    if(!draft&&!body&&!included.length&&!question&&!prior?.poll)throw new Error("본문에 글 또는 이미지를 입력하세요.");
+    if(body.length>5000)throw new Error("본문은 5,000자 이내로 입력하세요.");
+    return {body,rich_body:clone.innerHTML.replaceAll("\u200b",""),images:included,poll:question?{question,options:choices}:null};
+  };
+}
+function mountPoll(root, id, initial) {
+  function draw(poll) {
+    const total=poll.counts.reduce((a,b)=>a+b,0);
+    root.innerHTML='<h2>'+esc(poll.question)+'</h2>'+poll.options.map((option,i)=>
+      '<button type="button" data-option="'+i+'" aria-pressed="'+(i===poll.choice)+'"><span>'+esc(option)+'</span><span>'+poll.counts[i]+'표'+(total?' · '+Math.round(poll.counts[i]*100/total)+'%':'')+'</span></button>').join("")+'<p class="note">총 '+total+'표 · 선택한 항목을 다시 누르면 취소됩니다.</p><p role="status"></p>';
+    root.querySelectorAll("[data-option]").forEach(button=>button.onclick=async()=>{
+      const choice=Number(button.dataset.option);
+      root.querySelectorAll("button").forEach(control=>control.disabled=true);
+      try{await api("vote",{id,choice:choice===poll.choice?null:choice,public:$("public").checked});await route();}
+      catch(error){
+        root.querySelector("[role=status]").textContent=error.message;
+        root.querySelectorAll("button").forEach(control=>control.disabled=false);
+      }
+    });
+  }
+  draw(initial);
+}
+function imageMarkup(image, css="thumb") {
+  return image ? '<img class="'+css+'" src="'+esc(image)+'" alt="" draggable="false" loading="lazy" referrerpolicy="no-referrer">' : "";
+}
+async function localImage(file) {
+  if (!file) return null;
+  if (!["image/png","image/jpeg","image/gif","image/webp"].includes(file.type) || file.size > 8000000) {
+    throw new Error("8MB 이하 PNG, JPG, WebP 또는 GIF를 선택하세요.");
+  }
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1,480/Math.max(bitmap.width,bitmap.height));
+    canvas.width = Math.max(1,Math.round(bitmap.width*scale));
+    canvas.height = Math.max(1,Math.round(bitmap.height*scale));
+    canvas.getContext("2d").drawImage(bitmap,0,0,canvas.width,canvas.height);
+    return canvas.toDataURL("image/jpeg",.8);
+  } finally { bitmap.close(); }
+}
+function editorBoard() {
+  return '<div class="tier-board"></div><h3>항목 보관함</h3><p class="note">항목을 원하는 위치로 끌어 놓으세요. 터치에서는 항목을 선택한 뒤 등급의 빈 곳을 탭하세요.</p><div class="tier-pool" tabindex="0" aria-label="항목 보관함"></div>';
+}
+function miniTier(rows) {
+  return '<span class="tier-thumb" aria-hidden="true">'+rows.map(row=>'<span class="mini-row"><b>'+esc(row.label)+'</b>'+row.items.map(item=>imageMarkup(item.image,"mini-image")||'<i>'+esc(item.name.slice(0,2))+'</i>').join("")+'</span>').join("")+'</span>';
+}
+function boardPreview(board) {
+  return board.labels.slice(0,4).map((label,i)=>({label,items:board.order[i].slice(0,2).map(index=>board.items[index])}));
+}
+function readOnlyTier(model) {
+  return model.labels.map((label,i)=>'<div class="tier-strip"><b class="tier-label">'+esc(label)+'</b><div class="tile-zone">'+
+    (model.order[i].map(j=>{
+      const item=model.items[j];
+      return '<div class="tier-card'+(item.image?"":" tier-text-only")+'">'+imageMarkup(item.image,"item-picture")+'<span>'+esc(item.name)+'</span></div>';
+    }).join("")||'<span class="note">—</span>')+'</div></div>').join("");
+}
+function showResults(root, entry, result) {
+  if(entry.kind==="tier"){
+    const {labels,items}=entry.board;
+    const grouped=labels.map(()=>[]);
+    for(const [id,[rank]] of Object.entries(result.averages||{})){
+      grouped[Math.round(rank)].push(Number(id));
+    }
+    grouped.forEach(row=>row.sort((a,b)=>result.averages[a][1]-result.averages[b][1]||result.averages[a][0]-result.averages[b][0]||a-b));
+    root.className="tier-panel tier-average";
+    root.innerHTML='<h2>평균 티어리스트</h2><p class="note">'+result.count+'명 참여</p>'+
+      (result.count?readOnlyTier({labels,items,order:grouped}):'<p>참여 결과가 모이면 평균 등급과 순위가 나타납니다.</p>');
+    return;
+  }
+  root.innerHTML='<h2>참여 결과</h2><p>'+result.count+'명 참여</p>'+
+    Object.entries(result.wins).sort((a,b)=>b[1]-a[1]).map(([id,wins])=>'<p>'+esc(entry.board.items[id].name)+' · 우승 '+wins+'회 · '+(100*wins/result.count).toFixed(1)+'%</p>').join("");
+}
+"use strict";
+async function exportTier(title,labels,items,order,format) {
+  const theme=getComputedStyle(document.documentElement);
+  const color=name=>theme.getPropertyValue("--"+name).trim();
+  const palette={background:color("bg"),text:color("ink"),surface:color("paper"),
+    raised:color("bg"),tint:color("tint"),line:color("edge"),accent:color("accent")};
+  const assignments=new Set(order.flat());
+  const rows=labels.map((label,i)=>({label,items:order[i]}));
+  if(assignments.size<items.length) rows.push({label:"보관함",items:items.map((_,i)=>i).filter(i=>!assignments.has(i))});
+  const images=await Promise.all(items.map(item=>new Promise(resolve=>{
+    if(!item.image){resolve(null);return;}
+    const picture=new Image(),timer=setTimeout(()=>resolve(null),3000);
+    if(item.image.startsWith("https:"))picture.crossOrigin="anonymous";
+    picture.onload=()=>{clearTimeout(timer);resolve(picture);};
+    picture.onerror=()=>{clearTimeout(timer);resolve(null);};
+    picture.src=item.image;
+  })));
+  const width=1100, margin=24, gradeWidth=116, startX=margin+gradeWidth, columns=7;
+  const cell=(width-margin-startX)/columns, head=92, gap=6;
+  for(const row of rows){
+    row.lines=[];
+    for(let i=0;i<row.items.length;i+=columns){
+      const entries=row.items.slice(i,i+columns);
+      row.lines.push({entries,height:entries.some(index=>images[index])?122:64});
+    }
+    row.height=Math.max(64,row.lines.reduce((total,line)=>total+line.height,0));
+  }
+  const canvas=document.createElement("canvas");
+  canvas.width=width;canvas.height=head+rows.reduce((sum,row)=>sum+row.height+gap,0)+50;
+  const ctx=canvas.getContext("2d");
+  const font="system-ui, sans-serif";
+  ctx.fillStyle=palette.background;ctx.fillRect(0,0,width,canvas.height);
+  ctx.fillStyle=palette.text;ctx.font="bold 34px "+font;ctx.fillText(title,margin,58,width-margin*2);
+  ctx.textBaseline="middle";
+  ctx.textAlign="center";
+  let y=head;
+  rows.forEach((row,i)=>{
+    ctx.fillStyle=palette.tint;ctx.fillRect(margin,y,gradeWidth,row.height);
+    ctx.fillStyle=i%2?palette.raised:palette.surface;ctx.fillRect(startX,y,width-margin-startX,row.height);
+    ctx.strokeStyle=palette.line;ctx.lineWidth=1;
+    ctx.strokeRect(margin+.5,y+.5,width-margin*2-1,row.height-1);
+    ctx.beginPath();ctx.moveTo(startX+.5,y);ctx.lineTo(startX+.5,y+row.height);ctx.stroke();
+    ctx.fillStyle=palette.accent;ctx.font="bold 23px "+font;
+    ctx.fillText(row.label,margin+gradeWidth/2,y+row.height/2,gradeWidth-20);
+    let top=y;
+    for(const line of row.lines){
+      line.entries.forEach((index,j)=>{
+        const centerX=startX+(j+.5)*cell;
+        const picture=images[index];
+        if(picture){
+          const scale=Math.min((cell-24)/picture.width,72/picture.height);
+          const w=picture.width*scale,h=picture.height*scale;
+          ctx.drawImage(picture,centerX-w/2,top+11+(72-h)/2,w,h);
+        }
+        ctx.fillStyle=palette.text;ctx.font="600 16px "+font;
+        ctx.fillText(items[index].name,centerX,top+(picture?100:line.height/2),cell-18);
+      });
+      top+=line.height;
+    }
+    y+=row.height+gap;
+  });
+  ctx.fillStyle=palette.accent;ctx.font="italic bold 18px "+font;ctx.textAlign="right";
+  ctx.fillText("CONTRO",width-margin,canvas.height-22);
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,format==="jpg"?"image/jpeg":"image/png",.92));
+  if(!blob)throw new Error("이미지를 만들 수 없습니다.");
+  const link=document.createElement("a"),address=URL.createObjectURL(blob);
+  link.href=address;link.download="contro-tier."+format;link.click();
+  setTimeout(()=>URL.revokeObjectURL(address),1000);
+  return items.filter((item,i)=>item.image&&!images[i]).length;
+}
+function bindTierExport(button,status,title,model) {
+  button.onclick=()=>{
+    const dialog=openSmallDialog("이미지 저장",'<p>파일 형식을 선택하세요.</p><div class="popup-formats"><button type="button" data-format="png">PNG</button><button type="button" data-format="jpg">JPG</button></div><p role="status"></p>');
+    const choices=[...dialog.querySelectorAll("[data-format]")];
+    for(const choice of choices)choice.onclick=async()=>{
+      const format=choice.dataset.format;
+      choices.forEach(control=>control.disabled=true);
+      try {
+        const missing=await exportTier(title,model.labels,model.items,model.order,format);
+        status.textContent=format.toUpperCase()+"를 저장했습니다."+(missing?" 일부 사진은 이름으로 표시했습니다.":"");
+        dialog.close();
+      }catch(error){
+        dialog.querySelector("[role=status]").textContent=error.message;
+        choices.forEach(control=>control.disabled=false);
+      }
+    };
+  };
+}
+
+"use strict";
+function openSmallDialog(title,content) {
+  document.querySelector(".small-dialog")?.close();
+  const dialog=document.createElement("dialog");
+  dialog.className="small-dialog";
+  dialog.setAttribute("aria-label",title);
+  dialog.innerHTML='<div class="popup-heading"><h2>'+esc(title)+'</h2><button type="button" aria-label="닫기">×</button></div>'+content;
+  document.body.append(dialog);
+  dialog.firstElementChild.lastElementChild.onclick=()=>dialog.close();
+  dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+  dialog.showModal();
+  return dialog;
+}

@@ -21,10 +21,19 @@ if(db.prepare('PRAGMA user_version').get().user_version===1){
   db.exec('COMMIT')
  }catch(e){db.exec('ROLLBACK');throw e}
 }
+if(db.prepare('PRAGMA user_version').get().user_version===2){
+ db.exec('BEGIN IMMEDIATE')
+ try{
+  if(db.prepare('PRAGMA user_version').get().user_version===2){
+   db.exec(readFileSync('drizzle/0002_community.sql','utf8'));db.exec('PRAGMA user_version=3')
+  }
+  db.exec('COMMIT')
+ }catch(e){db.exec('ROLLBACK');throw e}
+}
 const binding={prepare(sql){return {bind(...args){const st=db.prepare(sql);return {run:()=>st.run(...args),first:()=>st.get(...args)??null,all:()=>({results:st.all(...args)})}}}},batch(stmts){db.exec('BEGIN IMMEDIATE');try{const rows=stmts.map(s=>s.run());db.exec('COMMIT');return rows}catch(e){db.exec('ROLLBACK');throw e}}}
 const files=assets(), port=Number(process.env.CONTRO_PORT||8765),host='127.0.0.1'
 createServer(async(req,res)=>{try{
- const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>150000){res.writeHead(413).end();return}chunks.push(chunk)}
+ const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>1950000){res.writeHead(413).end();return}chunks.push(chunk)}
  const request=new Request('http://'+host+':'+port+req.url,{method:req.method,headers:req.headers,...(['GET','HEAD'].includes(req.method)?{}:{body:Buffer.concat(chunks)})})
  const result=await handle(request,binding,files);res.writeHead(result.status,Object.fromEntries(result.headers));res.end(Buffer.from(await result.arrayBuffer()))
  }catch{res.writeHead(500).end()}
