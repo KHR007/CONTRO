@@ -1,15 +1,18 @@
 function tiles(editor, model, editable) {
   const board=editor.querySelector(".tier-board"), pool=editor.querySelector(".tier-pool");
   let picked=null, dragged=null, marker=null, destination=null;
-  const card=index=>'<button draggable="true" type="button" class="tier-card'+(model.items[index].image?"":" tier-text-only")+'" data-item="'+index+'">'+imageMarkup(model.items[index].image,"item-picture")+'<span>'+esc(model.items[index].name)+'</span></button>';
+  function card(index){
+    const item=model.items[index],label=esc(item.name||'이미지 항목')
+    const face='<button draggable="true" type="button" class="tier-card" data-item="'+index+'" aria-label="'+label+'">'+imageMarkup(item.image,"item-picture")+(editable?(item.image?'':'<span aria-hidden="true">⠿</span>'):'<span>'+esc(item.name)+'</span>')+'</button>'
+    if(!editable)return face
+    return '<div class="editable-item">'+face+'<input class="pool-name" data-rename="'+index+'" maxlength="80" aria-label="항목 이름 수정" placeholder="'+(item.image?'이름 (선택)':'이름')+'" value="'+esc(item.name)+'"><button type="button" data-remove-item="'+index+'" aria-label="'+label+' 삭제">×</button></div>'
+  }
   function draw(){
     const used=new Set(model.order.flat());
     board.innerHTML=model.labels.map((name,i)=>'<div class="tier-strip" data-grade="'+i+'"><div class="tier-label">'+
       (editable?'<button class="rank-grip" type="button" draggable="true" data-grade-drag="'+i+'" aria-label="'+esc(name)+' 등급 이동 (위·아래 방향키)">⠿</button><input maxlength="24" aria-label="등급 이름" data-label="'+i+'" value="'+esc(name)+'"><button type="button" data-delete="'+i+'" aria-label="등급 삭제">×</button>':esc(name))+
       '</div><div class="tile-zone" tabindex="0" aria-label="'+esc(name)+' 등급" data-rank="'+i+'">'+model.order[i].map(card).join("")+'</div></div>').join("");
-    pool.innerHTML=model.items.map((item,i)=>used.has(i)?"":'<div class="pool-card">'+card(i)+
-      (editable?'<input class="pool-name" data-rename="'+i+'" aria-label="항목 이름 수정" maxlength="80" value="'+esc(item.name)+'"><button type="button" data-remove-item="'+i+'" aria-label="'+esc(item.name)+' 삭제">×</button>':"")+'</div>').join("")||
-      '<span class="note">여기로 항목을 끌어 놓으세요.</span>';
+    pool.innerHTML=model.items.map((item,i)=>used.has(i)?"":'<div class="pool-card">'+card(i)+'</div>').join("")||'<span class="note">여기로 항목을 끌어 놓으세요.</span>';
     decorate();
   }
   function decorate(){
@@ -31,15 +34,13 @@ function tiles(editor, model, editable) {
   editor.addEventListener("input",event=>{
     if(event.target.matches("[data-label]"))model.labels[Number(event.target.dataset.label)]=event.target.value;
   });
-  editor.addEventListener("change",event=>{
-    const field=event.target;
-    if(!field.matches("[data-rename]"))return;
-    const item=model.items[Number(field.dataset.rename)];
-    item.name=field.value.trim()||item.name;
-    field.value=item.name;
-    field.parentElement.querySelector(".tier-card span").textContent=item.name;
-    field.parentElement.querySelector("[data-remove-item]").setAttribute("aria-label",item.name+" 삭제");
-  });
+  editor.addEventListener("input",event=>{
+    const field=event.target
+    if(!field.matches("[data-rename]"))return
+    const item=model.items[Number(field.dataset.rename)]
+    item.name=field.value
+    field.parentElement.querySelector("[data-item]").setAttribute("aria-label",item.name||"이미지 항목")
+  })
   editor.addEventListener("click",event=>{
     const item=event.target.closest("[data-item]"), remove=event.target.closest("[data-remove-item]");
     const deletion=event.target.closest("[data-delete]"), zone=event.target.closest("[data-rank],.tier-pool");
@@ -103,7 +104,7 @@ function tiles(editor, model, editable) {
     const zone=event.target.closest("[data-rank],.tier-pool");
     if(!zone||!editor.contains(zone))return false;
     const rank=Number(zone.dataset.rank??-1);
-    const children=[...zone.children].filter(node=>node.matches(rank<0?".pool-card":".tier-card"));
+    const children=[...zone.children].filter(node=>node.matches(rank<0?".pool-card":editable?".editable-item":".tier-card"));
     const card=event.target.closest(rank<0?".pool-card":".tier-card");
     let position=children.length;
     if(card&&children.includes(card)){
@@ -121,7 +122,7 @@ function tiles(editor, model, editable) {
   editor.addEventListener("dragstart",event=>{
     const handle=event.target.closest("[data-grade-drag]"), item=event.target.closest("[data-item]");
     if(!handle&&!item)return;
-    const element=handle?handle.closest("[data-grade]"):item.closest(".pool-card")||item;
+    const element=handle?handle.closest("[data-grade]"):item.closest(".pool-card")||item.closest(".editable-item")||item;
     dragged={kind:handle?"grade":"item",id:Number(handle?handle.dataset.gradeDrag:item.dataset.item),element};
     const box=element.getBoundingClientRect();
     marker=document.createElement("div");

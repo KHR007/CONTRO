@@ -8,7 +8,7 @@ const date=s=>new Date(s.replace(' ','T')+'Z').toLocaleString('ko-KR',{month:'sh
 const checked=b=>b?' checked':''
 function toast(msg){$('toast').textContent=msg;clearTimeout(timer);timer=setTimeout(()=>$('toast').textContent='',3200)}
 let guestSetup
-const guestActions=new Set(['comment-react','draft','create','edit','delete','vote','react','comment','rank'])
+const guestActions=new Set(['comment-edit','comment-delete','rank-delete','comment-react','draft','create','edit','delete','vote','react','comment','rank'])
 async function api(path,data){
  if(guestActions.has(path)&&!state?.me&&!state?.guest){
   guestSetup??=api('guest',{}).finally(()=>{guestSetup=null})
@@ -30,7 +30,7 @@ $('theme').onclick=()=>theme(document.documentElement.dataset.theme==='dark'?'li
 function navPost(id){const h='#p/'+id;if(location.hash===h)route();else location.hash=h}
 async function route(){
  const seq=++serial,h=location.hash.slice(1);try{
- const feed=await api('feed');if(seq!==serial)return;state=feed;$('account').textContent=state.me?.nick||'로그인'
+ const feed=await api('feed');if(seq!==serial)return;state=feed;$('account').textContent=state.me?'내 정보':'로그인'
  $('homeLink').classList.toggle('active',h!=='tiers');$('tierLink').classList.toggle('active',h==='tiers')
  const [path,search='']=h.split('?'),[section,arg]=path.split('/'),params=new URLSearchParams(search)
  if(section!=='p')lastViewed=null
@@ -38,32 +38,43 @@ async function route(){
   const visit=lastViewed!==arg;lastViewed=arg
   const d=await api('post?id='+encodeURIComponent(arg)+(visit?'&visit=1':''));if(seq!==serial)return;detail=d;showDetail()
  }else if(section==='write'){await writer(arg==='tier'?'tier':'post',params,seq)}
- else if(section==='profile'&&state.me){const [d,drafts]=await Promise.all([api('profile'),api('drafts')]);if(seq===serial){profile(d);main.querySelector('.stack').insertAdjacentHTML('beforeend',draftList(drafts))}}
+ else if(section==='profile'&&state.me){const [d,drafts,activities]=await Promise.all([api('profile'),api('drafts'),api('activity')]);if(seq===serial){profile(d);main.querySelector('.stack').insertAdjacentHTML('beforeend','<section class="panel"><h3>내 활동내역</h3>'+(activities.map(a=>'<p>'+(a.available?'<a href="#p/'+a.post+'">'+esc(a.title)+'</a>':esc(a.title||'삭제된 게시글'))+' · '+esc(a.action)+'<br><small>'+date(a.created)+'</small></p>').join('')||'<p class="muted">활동 내역이 없습니다.</p>')+'</section>'+draftList(drafts))}}
  else if(section==='drafts'){const rows=await api('drafts');if(seq===serial)main.innerHTML='<div class="detail"><div class="breadcrumbs"><a href="#">홈피드</a> / 임시저장함</div>'+draftList(rows)+'</div>'}
  else if(section==='tiers')gallery(null,true)
  else if(section==='c'&&state.categories.includes(decodeURIComponent(arg)))gallery(decodeURIComponent(arg),false)
- else homeFeed(section==='home'?arg:1)
- }catch(e){if(seq===serial)main.innerHTML='<div class="panel"><h2>페이지를 열 수 없습니다</h2><p>'+esc(e.message)+'</p><a href="#">홈피드로 돌아가기</a></div>'}
+ else homeFeed(section==='home'?arg:1,params.get('q')||'')
+ }catch(e){if(seq===serial)main.innerHTML='<div class="panel"><h2>페이지를 열 수 없습니다</h2><p>'+esc(e.message)+'</p><a href="#">홈피드로 돌아가기</a></div>'}finally{if(seq===serial)mountBack()}
 }
-window.addEventListener('hashchange',()=>{stance='all';reply=null;window.scrollTo(0,0);route()})
+let navDepth=Number(history.state?.controDepth)||0
+history.replaceState({...history.state,controDepth:navDepth},'')
+function mountBack(){
+ let line=main.querySelector('.breadcrumbs')
+ if(!line){line=document.createElement('div');line.className='breadcrumbs';main.prepend(line)}
+ const b=document.createElement('button');b.type='button';b.className='back-btn';b.textContent='‹ 돌아가기'
+ b.disabled=!navDepth&&(!location.hash||location.hash==='#')
+ b.onclick=()=>navDepth?history.back():location.hash=''
+ line.prepend(b)
+}
+window.addEventListener('hashchange',()=>{navDepth=history.state?.controDepth??navDepth+1;history.replaceState({...history.state,controDepth:navDepth},'');stance='all';reply=null;window.scrollTo(0,0);route()})
 const avatar=id=>id?'<img class="avatar" src="/api/avatar?id='+Number(id)+'" alt="" loading="lazy">':''
 const author=(nick,id)=>'<span class="author">'+avatar(id)+esc(nick)+'</span>'
-const postLink=p=>'<a class="postrow" href="#p/'+p.id+'">'+(p.has_thumb?'<img class="row-thumb" alt="" src="/api/thumb?id='+p.id+'">':'')+'<div class="tags"><span class="tag">'+kindName[p.kind]+'</span><small>'+esc(p.cats.join(' · '))+'</small></div><h3>'+esc(p.title)+'</h3><div class="meta"><span>'+author(p.author,p.avatar)+'</span><span>'+icon('comment-discussion')+' '+p.comments+'</span>'+(p.kind==='poll'?'<span>'+icon('graph')+' '+p.votes+'표</span>':'')+'<span>추천 '+p.up+'</span></div></a>'
+const markedTitle=p=>esc(p.title)+(p.kind==='poll'?'<span class="poll-mark" role="img" aria-label="투표 포함" title="투표 포함">'+icon('graph')+'</span>':'')
+const postLink=p=>'<a class="postrow" href="#p/'+p.id+'">'+(p.has_thumb?'<img class="row-thumb" alt="" src="/api/thumb?id='+p.id+'">':'')+'<div class="tags"><span class="tag">'+kindName[p.kind]+'</span><small>'+esc(p.cats.join(' · '))+'</small></div><h3>'+markedTitle(p)+'</h3><div class="meta"><span>'+author(p.author,p.avatar)+'</span><span>'+icon('comment-discussion')+' '+p.comments+'</span>'+(p.kind==='poll'?'<span>'+icon('graph')+' '+p.votes+'표</span>':'')+'<span>추천 '+p.up+'</span></div></a>'
 function showDetail(){
  const d=detail,p=d.post,counts=p.choices.map((_,i)=>d.counts.find(c=>c.choice===i)?.n||0)
  const poll='<section class="panel"><div class="kicker">POLL RESULTS</div><div id="sportsPoll"></div><label><input type="checkbox" id="public"'+checked(d.mine?.public)+'> 내 댓글에 선택지 공개</label><details><summary>투표 기록과 분석</summary><p>'+(!p.votes?'첫 표를 기다리고 있어요.':(counts.filter(n=>n===Math.max(...counts)).length>1?'공동 선두 · ':'최다 득표 · ')+p.choices.filter((_,i)=>counts[i]===Math.max(...counts)).map(esc).join(', '))+'</p><small>참여일별 투표·선택 변경 횟수</small>'+d.days.map(a=>'<div>'+esc(a.day)+' · '+a.n+'회</div>').join('')+'</details></section>'
- main.innerHTML='<div class="detail"><div class="breadcrumbs"><a href="#">홈피드</a> / '+topicNames(p)+'</div><div class="stack"><article class="panel"><div class="tags"><span class="tag">'+kindName[p.kind]+'</span><small>'+esc(p.cat)+'</small></div><h1>'+esc(p.title)+'</h1><div class="meta">'+author(p.author,p.avatar)+' · '+date(p.created)+'</div>'+imageMarkup(p.thumbnail,'article-thumb')+'<div class="bodytext rich-document">'+richMarkup(p)+'</div><div class="tags">'+(p.interests||[]).map(t=>'<span class="tag">#'+esc(t)+'</span>').join('')+'</div><div class="controls"><button id="up" class="'+(d.reaction===1?'selected':'')+'">추천 '+p.up+'</button><button id="down" class="'+(d.reaction===-1?'selected':'')+'">비추천 '+p.down+'</button><button id="share">공유</button>'+(p.mine?'<button id="edit">수정</button><button id="del">삭제</button>':'')+'</div></article>'+(p.kind==='poll'?poll:p.kind==='tier'?'<section class="panel" id="tier"></section>':'')+'<section class="discussion" id="discussion"></section></div></div>'
+ main.innerHTML='<div class="detail"><div class="breadcrumbs"><a href="#">홈피드</a> / '+topicNames(p)+'</div><div class="stack"><article class="panel"><div class="tags"><span class="tag">'+kindName[p.kind]+'</span><small>'+esc(p.cat)+'</small></div><h1>'+markedTitle(p)+'</h1><div class="meta">'+author(p.author,p.avatar)+' · '+date(p.created)+'</div>'+imageMarkup(p.thumbnail,'article-thumb')+'<div class="bodytext rich-document">'+richMarkup(p)+'</div><div class="controls"><button id="up" class="'+(d.reaction===1?'selected':'')+'">추천 '+p.up+'</button><button id="down" class="'+(d.reaction===-1?'selected':'')+'">비추천 '+p.down+'</button><button id="share">↗ 공유</button>'+(p.mine?'<button id="edit">✎ 수정</button><button id="del">🗑 삭제</button>':'')+'</div></article>'+(p.kind==='poll'?poll:p.kind==='tier'?'<section class="panel" id="tier"></section>':'')+'<section class="discussion" id="discussion"></section></div></div>'
  async function act(path,data){await api(path,{id:p.id,...data});await route()}
  function bind(id,fn){$(id).onclick=()=>Promise.resolve(fn()).catch(e=>toast(e.message))}
  bind('up',()=>act('react',{val:d.reaction===1?0:1}));bind('down',()=>act('react',{val:d.reaction===-1?0:-1}));bind('share',async()=>{try{await navigator.clipboard.writeText(location.href);toast('게시글 주소를 복사했습니다.')}catch{openModal('<h2>게시글 공유</h2><input readonly value="'+esc(location.href)+'">')}})
  if(p.mine){bind('edit',()=>location.hash='write/'+(p.kind==='tier'?'tier':'post')+'?edit='+p.id);bind('del',async()=>{if(confirm('이 글과 댓글, 참여 결과를 삭제할까요?')){await api('delete',{id:p.id});location.hash=''}})}
- if(p.kind==='poll'){mountPoll($('sportsPoll'),p.id,{question:p.question||p.title,options:p.choices,counts,choice:d.mine?.choice});$('public').onchange=()=>{if(d.mine)act('vote',{choice:d.mine.choice,public:$('public').checked}).catch(e=>toast(e.message))}}
+ if(p.kind==='poll'){mountPoll($('sportsPoll'),p.id,{question:p.question||p.title,options:p.choices,images:p.pollImages||[],counts,choice:d.mine?.choice});$('public').onchange=()=>{if(d.mine)act('vote',{choice:d.mine.choice,public:$('public').checked}).catch(e=>toast(e.message))}}
  if(p.kind==='tier')tierDetail();discussion()
 }
 function discussion(){
  const d=detail,p=d.post,roots=d.comments.filter(c=>!c.parent)
  const phrase=c=>c.stance==null?'입장 미표시':p.choices[c.stance]
- function comment(c,isReply){return '<div class="comment '+(isReply?'reply':'')+'"><div class="meta"><strong>'+author(c.nick,c.avatar)+'</strong>'+(p.kind==='poll'?'<span class="tag">'+esc(phrase(c))+'</span>':'')+(isReply?'<small>↳ '+esc(d.comments.find(r=>r.id===c.parent)?.nick||'')+'님에게</small>':'')+'<small>'+date(c.created)+'</small></div><p class="bodytext">'+esc(c.body)+'</p>'+('<button class="tiny" data-point="1" data-cid="'+c.id+'" aria-pressed="'+(c.reaction===1)+'">추천 '+c.up+'</button> <button class="tiny" data-point="-1" data-cid="'+c.id+'" aria-pressed="'+(c.reaction===-1)+'">비추천 '+c.down+'</button> <button class="tiny" data-reply="'+c.id+'">답글</button>')+'</div>'}
+ function comment(c,isReply){return '<div class="comment '+(isReply?'reply':'')+'"><div class="meta"><strong>'+author(c.nick,c.avatar)+'</strong>'+(p.kind==='poll'?'<span class="tag">'+esc(phrase(c))+'</span>':'')+(isReply?'<small>↳ '+esc(d.comments.find(r=>r.id===c.parent)?.nick||'')+'님에게</small>':'')+'<small>'+date(c.created)+'</small></div><p class="bodytext">'+esc(c.body)+'</p>'+('<button class="tiny" data-point="1" data-cid="'+c.id+'" aria-pressed="'+(c.reaction===1)+'">추천 '+c.up+'</button> <button class="tiny" data-point="-1" data-cid="'+c.id+'" aria-pressed="'+(c.reaction===-1)+'">비추천 '+c.down+'</button> <button class="tiny" data-reply="'+c.id+'">↩ 답글</button>'+(c.mine&&!c.deleted?' <button class="tiny" data-edit-comment="'+c.id+'">✎ 수정</button> <button class="tiny" data-delete-comment="'+c.id+'">🗑 삭제</button>':''))+'</div>'}
  const thread=(c,depth=0)=>comment(c,depth>0)+d.comments.filter(r=>r.parent===c.id).sort(commentScore).map(r=>thread(r,depth+1)).join('')
  const commentScore=(a,b)=>(b.up-b.down)-(a.up-a.down)||a.id-b.id
  const group=arr=>arr.sort(commentScore).map(c=>thread(c)).join('')||'<p class="muted">아직 등록된 의견이 없습니다.</p>'
@@ -72,15 +83,23 @@ function discussion(){
  $('discussion').innerHTML='<h3>댓글 '+d.comments.length+'</h3>'+tabs+(stance==='split'?'<div class="split">'+p.choices.map((s,i)=>'<div><h4>'+esc(s)+'</h4>'+group(roots.filter(c=>c.stance===i))+'</div>').join('')+'</div><h4>입장 미표시</h4>'+group(roots.filter(c=>c.stance==null)):group(roots.filter(c=>stance==='all'||(stance==='hidden'?c.stance==null:c.stance===Number(stance)))))+'<form id="commentform">'+(target?'<div>'+esc(target.nick)+'님에게 답글 <button type="button" class="tiny" id="cancelReply">취소</button></div>':'')+'<label class="formlabel">'+(target?'답글':'의견 남기기')+'<textarea name="body" maxlength="1500" required placeholder="생각과 그 이유를 들려주세요."></textarea></label><span class="notice"></span><button class="primary">'+(target?'답글 등록':'댓글 등록')+'</button></form>'
  $('discussion').querySelectorAll('[data-tab]').forEach(b=>{b.classList.toggle('on',b.dataset.tab===stance);b.onclick=()=>{stance=b.dataset.tab;reply=null;discussion()}})
  $('discussion').querySelectorAll('[data-point]').forEach(b=>b.onclick=async()=>{try{await api('comment-react',{id:p.id,cid:Number(b.dataset.cid),val:b.getAttribute('aria-pressed')==='true'?0:Number(b.dataset.point)});await route()}catch(e){toast(e.message)}})
+ $('discussion').querySelectorAll('[data-edit-comment]').forEach(b=>b.onclick=async()=>{const c=d.comments.find(x=>x.id===Number(b.dataset.editComment)),body=prompt('댓글 수정',c.body);if(body===null)return;try{await api('comment-edit',{id:p.id,cid:c.id,body});await route()}catch(e){toast(e.message)}})
+ $('discussion').querySelectorAll('[data-delete-comment]').forEach(b=>b.onclick=async()=>{if(!confirm('댓글을 삭제할까요?'))return;try{await api('comment-delete',{id:p.id,cid:Number(b.dataset.deleteComment)});await route()}catch(e){toast(e.message)}})
  $('discussion').querySelectorAll('[data-reply]').forEach(b=>b.onclick=()=>{reply=Number(b.dataset.reply);discussion();$('commentform').elements.body.focus()});if($('cancelReply'))$('cancelReply').onclick=()=>{reply=null;discussion()}
  submit('commentform',async data=>{await api('comment',{id:p.id,body:data.body,parent:reply});reply=null;await route()})
 }
 function profileFields(u){
  const input=(name,title,max)=>'<label class="formlabel">'+title+'<input name="'+name+'" maxlength="'+max+'" value="'+esc(u[name]??'')+'"></label>'
- return '<label class="formlabel">프로필 사진<input id="profilePhoto" type="file" accept="image/jpeg,image/png,image/webp"></label><div class="controls"><img class="profile-photo" id="photoPreview" alt="프로필 사진 미리보기" '+(u.avatar?'src="/api/avatar?id='+Number(u.avatar)+'"':'hidden')+'><button type="button" id="removePhoto">사진 지우기</button></div><fieldset><legend>관심 분야 (선택)</legend><div class="tags">'+state.categories.map(c=>'<label><input name="interests" type="checkbox" value="'+esc(c)+'"'+checked((u.interests||[]).includes(c))+'> '+esc(c)+'</label>').join('')+'</div><label class="formlabel">관심 분야 직접 입력<input id="customInterests" placeholder="쉼표로 구분해 입력" value="'+esc((u.interests||[]).filter(c=>!state.categories.includes(c)).join(', '))+'"></label></fieldset><small>이름, 나이, 직업, 거주지와 관심 분야는 선택 사항이며 본인만 볼 수 있습니다.</small>'+input('name','이름',60)+'<label class="formlabel">나이<input type="number" min="0" max="130" name="age" value="'+esc(u.age??'')+'"></label>'+input('job','직업',80)+input('residence','거주지',100)
+ return '<label class="formlabel">프로필 사진<input id="profilePhoto" type="file" accept="image/jpeg,image/png,image/webp"></label><div class="controls"><img class="profile-photo" id="photoPreview" alt="프로필 사진 미리보기" '+(u.avatar?'src="/api/avatar?id='+Number(u.avatar)+'"':'hidden')+'><button type="button" id="removePhoto">사진 지우기</button></div><fieldset><legend>관심 분야 (선택)</legend><div class="tags">'+state.categories.map(c=>'<label><input name="interests" type="checkbox" value="'+esc(c)+'"'+checked((u.interests||[]).includes(c))+'> '+esc(c)+'</label>').join('')+'</div><label class="formlabel interest-input">관심 분야 직접 입력<input id="customInterests" maxlength="40" placeholder="입력 후 Enter"></label><div class="tags" id="interestChips"></div></fieldset><small>이름, 나이, 직업, 거주지와 관심 분야는 선택 사항이며 본인만 볼 수 있습니다.</small>'+input('name','이름',60)+'<label class="formlabel">나이<input type="number" min="0" max="130" name="age" value="'+esc(u.age??'')+'"></label>'+input('job','직업',80)+input('residence','거주지',100)
 }
 function profile(data){const u=data.me
- main.innerHTML='<div class="detail"><div class="breadcrumbs"><a href="#">홈피드</a> / 내 계정</div><div class="stack"><section class="panel"><h2>내 프로필</h2><p class="muted">아이디 · '+esc(u.login)+'</p><form id="profileForm"><label class="formlabel">닉네임<input name="nick" required maxlength="24" value="'+esc(u.nick)+'"></label>'+profileFields(u)+'<span class="notice"></span><button class="primary">프로필 저장</button></form><details><summary>비밀번호 변경</summary><form id="pwForm"><input name="current" type="password" aria-label="현재 비밀번호" placeholder="현재 비밀번호" required><input name="password" type="password" aria-label="새 비밀번호" placeholder="새 비밀번호 (8자 이상)" minlength="8" required><span class="notice"></span><button>변경</button></form></details><button id="logout">로그아웃</button></section><section class="panel"><h3>내 투표 기록</h3>'+ (data.history.map(r=>'<p><a href="#p/'+r.id+'"><b>'+esc(r.title)+'</b></a><br><small>'+date(r.created)+' · '+(r.choice===null?'투표 취소':esc(JSON.parse(r.choices)[r.choice]))+'</small></p>').join('')||'<p>아직 투표 기록이 없습니다.</p>')+'</section><section class="panel"><h3>내가 작성한 게시글</h3>'+ (state.posts.filter(p=>p.mine).map(postLink).join('')||'<p>아직 작성한 글이 없습니다.</p>')+'</section></div></div>'
+ main.innerHTML='<div class="detail"><div class="breadcrumbs"><a href="#">홈피드</a> / 내 정보</div><div class="stack"><section class="panel"><h2>내 정보</h2><p class="muted">아이디 · '+esc(u.login)+'</p><form id="profileForm"><label class="formlabel">닉네임<input name="nick" required maxlength="24" value="'+esc(u.nick)+'"></label>'+profileFields(u)+'<span class="notice"></span><button class="primary">프로필 저장</button></form><details><summary>비밀번호 변경</summary><form id="pwForm"><input name="current" type="password" aria-label="현재 비밀번호" placeholder="현재 비밀번호" required><input name="password" type="password" aria-label="새 비밀번호" placeholder="새 비밀번호 (8자 이상)" minlength="8" required><span class="notice"></span><button>변경</button></form></details><button id="logout">로그아웃</button></section></div></div>'
+ const custom=new Set((u.interests||[]).filter(t=>!state.categories.includes(t)))
+ const entry=$('customInterests'),chips=$('interestChips')
+ function paint(){chips.replaceChildren();for(const name of custom){const b=document.createElement('button');b.type='button';b.textContent=name+' ×';b.setAttribute('aria-label',name+' 삭제');b.onclick=()=>{custom.delete(name);paint()};chips.append(b)}}
+ function addInterest(){const name=entry.value.trim();if(!name)return;const preset=[...$('profileForm').querySelectorAll('[name=interests]')].find(f=>f.value===name);if(preset)preset.checked=true;else custom.add(name);entry.value='';paint()}
+ entry.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();addInterest()}}
+ paint()
  const file=$('profilePhoto')
  const preview=$('photoPreview')
  let pendingPhoto=null,photoVersion=0
@@ -102,6 +121,6 @@ function profile(data){const u=data.me
   finally{if(version===photoVersion)$('profileForm').querySelector('button.primary').disabled=false}
  }
  $('removePhoto').onclick=()=>{photoVersion++;pendingPhoto='';file.value='';preview.hidden=true;preview.removeAttribute('src');$('profileForm').querySelector('button.primary').disabled=false}
- submit('profileForm',async d=>{d.interests=new FormData($('profileForm')).getAll('interests').concat(splitTags($('customInterests').value));d.photo=pendingPhoto;await api('profile',d);await route();toast('프로필을 저장했습니다.')});submit('pwForm',async d=>{await api('password',d);await route();toast('비밀번호를 변경했습니다.')});$('logout').onclick=async()=>{try{await api('logout',{});location.hash=''}catch(e){toast(e.message)}}
+ submit('profileForm',async d=>{addInterest();d.interests=new FormData($('profileForm')).getAll('interests').concat([...custom]);d.photo=pendingPhoto;await api('profile',d);await route();toast('프로필을 저장했습니다.')});submit('pwForm',async d=>{await api('password',d);await route();toast('비밀번호를 변경했습니다.')});$('logout').onclick=async()=>{try{await api('logout',{});location.hash=''}catch(e){toast(e.message)}}
 }
 route()
