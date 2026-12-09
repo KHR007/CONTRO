@@ -1,4 +1,4 @@
-const categories = ['일상','스포츠','정치','연애','방송','인터넷방송','직장','음식','게임','문화·기술','시험','여행','역사','음악','영화','재테크','기타']
+const categories = ['일상','스포츠','정치','연애','방송','인터넷방송','직장','음식','게임','문화·기술','시험','여행','역사','음악','영화','재테크','종교','기타']
 const seed = [
  [-1,'퇴근 후 업무 연락, 어디까지 괜찮을까?','메시지만 남기는 건 괜찮다는 쪽과 퇴근 후에는 업무를 끊어야 한다는 쪽. 여러분의 기준은 어디인가요?','직장','poll',['긴급할 때만','연락 자체를 자제','답장 강요만 없으면']],
  [-2,'영화관 엔딩 크레딧, 끝까지 보는 편인가요?','조명이 켜졌을 때 여러분은 자리를 지키나요?','일상','poll',['끝까지 본다','바로 나간다']],
@@ -49,7 +49,10 @@ export async function api(req,db){
  if(req.method==='GET'){
   if(path==='feed'){
    if(!await first('SELECT id FROM posts WHERE id=-1'))await db.batch(seed.map(([id,title,body,cat,kind,opts])=>q('INSERT OR IGNORE INTO posts(id,title,body,cat,kind,choices) VALUES(?,?,?,?,?,?)',id,title,body,cat,kind,JSON.stringify(opts))))
-   return json({me,guest:!!guest,categories,posts:(await all(base+'ORDER BY p.created DESC,p.id DESC')).map(post)})
+   const posts=(await all(base+'ORDER BY p.created DESC,p.id DESC')).map(post)
+   const stored=uid?await first('SELECT details FROM users WHERE id=?',uid):null
+   const favorites=stored?JSON.parse(stored.details).interests||[]:[]
+   return json({me,guest:!!guest,favorites,categories:[...new Set([...categories,...posts.flatMap(p=>p.cats),...favorites])],posts})
   }
   if(path==='template'){
    const row=await first("SELECT id,title,body,cat,cats,choices,content FROM posts WHERE id=? AND kind='tier' AND json_extract(content,'$.openTemplate')=1",Number(url.searchParams.get('id')))
@@ -59,6 +62,7 @@ export async function api(req,db){
   if(path==='activity'){account();return json(await all('SELECT a.post,a.title,a.action,a.created,p.id IS NOT NULL available FROM activity_log a LEFT JOIN posts p ON p.id=a.post WHERE a.uid=? ORDER BY a.created DESC,a.id DESC LIMIT 500',uid))}
   if(path==='my-rankings')return json(uid?await all('SELECT p.id,p.title FROM rankings r JOIN posts p ON r.pid=p.id WHERE r.uid=? ORDER BY r.rowid DESC',uid):[])
   if(path==='drafts')return json(uid?await all('SELECT id,kind,title,updated FROM drafts WHERE uid=? ORDER BY updated DESC',uid):[])
+  if(path==='world-results')return json(await all('SELECT winner,COUNT(*) n FROM world_results WHERE pid=? GROUP BY winner',Number(url.searchParams.get('id'))))
   if(path==='draft'){
    const row=await first('SELECT payload FROM drafts WHERE uid=? AND id=?',uid,url.searchParams.get('id'))
    if(!row)err('임시저장 글을 찾을 수 없습니다.',404)
@@ -80,10 +84,10 @@ export async function api(req,db){
    const id=Number(url.searchParams.get('id'))
    if(url.searchParams.has('visit'))await run('UPDATE posts SET views=views+1 WHERE id=?',id)
    const raw=await first(base+'WHERE p.id=?',id);if(!raw)err('게시글을 찾을 수 없습니다.',404)
-   return json({post:{...post(raw),...JSON.parse((await first('SELECT content FROM posts WHERE id=?',id)).content)},mine:await first('SELECT choice,public FROM ballots WHERE pid=? AND uid=?',id,uid),counts:await all('SELECT choice,count(*) n FROM ballots WHERE pid=? GROUP BY choice',id),
+   return json({post:{...post(raw),...JSON.parse((await first('SELECT content FROM posts WHERE id=?',id)).content)},mine:await first('SELECT choice,public,selections FROM ballots WHERE pid=? AND uid=?',id,uid),counts:await all('SELECT CAST(j.value AS INTEGER) choice,count(*) n FROM ballots b,json_each(COALESCE(b.selections,json_array(b.choice))) j WHERE b.pid=? GROUP BY j.value',id),
     days:await all('SELECT date(created) day,count(*) n FROM history WHERE pid=? GROUP BY day ORDER BY day DESC LIMIT 7',id),
     reaction:(await first('SELECT val FROM reactions WHERE pid=? AND uid=?',id,uid))?.val||0,
-    comments:await all('SELECT c.id,c.parent,c.body,c.created,c.deleted,CASE WHEN u.guest_key IS NULL THEN u.nick ELSE \'익명\' END nick,CASE WHEN length(u.photo)>0 THEN u.id END avatar,c.uid=? mine,(SELECT count(*) FROM comment_reactions v WHERE v.cid=c.id AND val=1) up,(SELECT count(*) FROM comment_reactions v WHERE v.cid=c.id AND val=-1) down,COALESCE((SELECT val FROM comment_reactions v WHERE v.cid=c.id AND v.uid=?),0) reaction,CASE WHEN b.public=1 THEN b.choice END stance FROM comments c JOIN users u ON u.id=c.uid LEFT JOIN ballots b ON b.pid=c.pid AND b.uid=c.uid WHERE c.pid=? ORDER BY c.id',uid,uid,id),
+    comments:await all('SELECT c.id,c.parent,c.body,c.created,c.deleted,CASE WHEN u.guest_key IS NULL THEN u.nick ELSE \'익명\' END nick,CASE WHEN length(u.photo)>0 THEN u.id END avatar,c.uid=? mine,(SELECT count(*) FROM comment_reactions v WHERE v.cid=c.id AND val=1) up,(SELECT count(*) FROM comment_reactions v WHERE v.cid=c.id AND val=-1) down,COALESCE((SELECT val FROM comment_reactions v WHERE v.cid=c.id AND v.uid=?),0) reaction,CASE WHEN b.public=1 THEN COALESCE(b.selections,json_array(b.choice)) END stance FROM comments c JOIN users u ON u.id=c.uid LEFT JOIN ballots b ON b.pid=c.pid AND b.uid=c.uid WHERE c.pid=? ORDER BY c.id',uid,uid,id),
     rankings:await all('SELECT r.rowid result_id,CASE WHEN u.guest_key IS NULL THEN u.nick ELSE \'익명\' END nick,ranks,r.uid=? mine FROM rankings r JOIN users u ON u.id=r.uid WHERE r.pid=? ORDER BY nick',uid,id)})
   }
   err('주소를 확인해 주세요.',404)
@@ -117,6 +121,15 @@ export async function api(req,db){
  if(['profile','password','logout'].includes(path))account()
  if(!uid)err('익명 참여를 시작하려면 쿠키를 허용해 주세요.',401)
  if(path==='logout'){await run('DELETE FROM sessions WHERE token=?',await digest(token));return json({ok:true},{'set-cookie':cookie('',0)})}
+ if(path==='favorite'){
+  const name=clean(d.category,40),row=await first('SELECT details FROM users WHERE id=?',uid),details=JSON.parse(row.details)
+  const interests=new Set(details.interests||[]);d.value?interests.add(name):interests.delete(name)
+  details.interests=tags([...interests]);await run('UPDATE users SET details=? WHERE id=?',JSON.stringify(details),uid);return json({interests:details.interests})
+ }
+ if(path==='draft-delete'){
+  const result=await first('DELETE FROM drafts WHERE id=? AND uid=? RETURNING id',d.key,uid)
+  if(!result)err('임시저장 글을 찾을 수 없습니다.',404);return json({ok:true})
+ }
  if(path==='profile'){
   const nick=clean(d.nick,24),key=await nicknameKey(nick,uid)
   const interests=tags(d.interests??[])
@@ -138,7 +151,7 @@ export async function api(req,db){
   const salt=random(16);await db.batch([q('UPDATE users SET hash=?,salt=? WHERE id=?',await derive(clean(d.password,128,8),salt),salt,uid),q('DELETE FROM sessions WHERE uid=?',uid)]);return session(uid)
  }
  if(path==='draft'){
-  if(!/^[a-zA-Z0-9-]{16,64}$/.test(d.key)||!['post','tier'].includes(d.type))err('임시저장 요청을 확인하세요.')
+  if(!/^[a-zA-Z0-9-]{16,64}$/.test(d.key)||!['post','tier','world'].includes(d.type))err('임시저장 요청을 확인하세요.')
   const row=await first('INSERT INTO drafts(id,uid,kind,title,payload) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,payload=excluded.payload,updated=CURRENT_TIMESTAMP WHERE drafts.uid=excluded.uid RETURNING id',d.key,uid,d.type,clean(d.title||'',100,0),JSON.stringify(d))
   if(!row)err('저장 권한이 없습니다.',403)
   return json(row)
@@ -146,19 +159,19 @@ export async function api(req,db){
  if(path==='create'||path==='edit'){
   const title=clean(d.title,100),body=clean(d.body??'',5000,0)
   const cats=tags(d.cats??(d.cat?[d.cat]:[]));if(!cats.length)cats.push('기타')
-  if(cats.some(c=>!categories.includes(c)))err('카테고리를 확인해 주세요.')
+  if(cats.some(c=>c.length>40))err('카테고리를 확인해 주세요.')
   const interests=[],key=d.key??null
   if(key!==null&&!/^[a-zA-Z0-9-]{16,64}$/.test(key))err('작성 식별자가 올바르지 않습니다.')
   const old=path==='edit'?await first('SELECT * FROM posts WHERE id=? AND uid=?',d.id,uid):null
   if(path==='edit'&&!old)err('수정 권한이 없습니다.',403)
   const previous=old?JSON.parse(old.content):{}
   const kind=d.kind||old?.kind
-  if(!['poll','tier','text'].includes(kind))err('글 형식을 확인해 주세요.')
+  if(!['poll','tier','text','world'].includes(kind))err('글 형식을 확인해 주세요.')
   if(old&&kind!==old.kind&&!(old.kind==='text'&&kind==='poll'))err('게시된 주제 형식을 유지해 주세요.')
-  const board=kind==='tier'&&d.board?boardData(d.board):previous.board
+  const board=['tier','world'].includes(kind)&&d.board?boardData(d.board):previous.board
   const opts=board?board.items.map(v=>v.name):d.choices??(old?JSON.parse(old.choices):[])
-  if(!Array.isArray(opts)||(kind!=='text'&&opts.length<2)||opts.length>(kind==='tier'?100:30))err('항목 수를 확인해 주세요.')
-  const choices=opts.map((o,i)=>clean(o,kind==='tier'?80:70,board?.items[i]?.image?0:1))
+  if(!Array.isArray(opts)||(kind!=='text'&&opts.length<2)||opts.length>(['tier','world'].includes(kind)?100:30))err('항목 수를 확인해 주세요.')
+  const choices=opts.map((o,i)=>clean(o,['tier','world'].includes(kind)?80:70,board?.items[i]?.image?0:1))
   if(kind==='poll'&&new Set(choices.map(o=>o.toLowerCase())).size!==choices.length)err('중복된 선택지가 있습니다.')
   const question=kind==='poll'?clean(d.question||previous.question||old?.title||title,120):null
   if(old?.kind==='poll'&&(old.choices!==JSON.stringify(choices)||question!==(previous.question||old.title)))err('게시된 투표의 질문과 선택지는 유지해 주세요.')
@@ -166,12 +179,13 @@ export async function api(req,db){
   if(!Array.isArray(images)||images.length>8)err('본문 이미지는 8개까지 가능합니다.')
   const pollImages=kind==='poll'?(d.pollImages??previous.pollImages??[]):[]
   if(!Array.isArray(pollImages)||pollImages.length>choices.length)err('투표 이미지를 확인해 주세요.')
-  const content={pollImages:pollImages.map(media),board,openTemplate:kind==='tier'&&d.openTemplate===true,question,rich_body:clean(d.rich_body??previous.rich_body??'',90000,0)||null,images:images.map(media),thumbnail:media(d.thumbnail===undefined?previous.thumbnail:d.thumbnail)}
+  const multi=old?.kind==='poll'?!!previous.multi:d.multi===true
+  const content={multi,pollImages:pollImages.map(media),board,openTemplate:kind==='tier'&&d.openTemplate===true,question,rich_body:clean(d.rich_body??previous.rich_body??'',90000,0)||null,images:images.map(media),thumbnail:media(d.thumbnail===undefined?previous.thumbnail:d.thumbnail)}
   const fields=[title,body,cats[0],JSON.stringify(cats),JSON.stringify(interests),kind,JSON.stringify(choices),JSON.stringify(content),key]
   if(old){
    const priorLabels=previous.board?.labels||['S','A','B','C','D']
-   const structureChanged=kind==='tier'&&(old.choices!==JSON.stringify(choices)||JSON.stringify(priorLabels)!==JSON.stringify(board?.labels||priorLabels))
-   const row=await first('UPDATE posts SET title=?,body=?,cat=?,cats=?,interests=?,kind=?,choices=?,content=?,draft_key=? WHERE id=? AND uid=? AND (?=0 OR NOT EXISTS(SELECT 1 FROM rankings WHERE pid=posts.id)) RETURNING id',...fields,d.id,uid,structureChanged?1:0)
+   const structureChanged=['tier','world'].includes(kind)&&(old.choices!==JSON.stringify(choices)||JSON.stringify(priorLabels)!==JSON.stringify(board?.labels||priorLabels))
+   const row=await first('UPDATE posts SET title=?,body=?,cat=?,cats=?,interests=?,kind=?,choices=?,content=?,draft_key=? WHERE id=? AND uid=? AND (?=0 OR (NOT EXISTS(SELECT 1 FROM rankings WHERE pid=posts.id) AND NOT EXISTS(SELECT 1 FROM world_results WHERE pid=posts.id))) RETURNING id',...fields,d.id,uid,structureChanged?1:0)
    if(!row)err('참여 기록이 있는 티어의 등급·항목 구성은 유지해 주세요.',409)
    return json(row)
   }
@@ -180,13 +194,16 @@ export async function api(req,db){
  const p=await first('SELECT * FROM posts WHERE id=?',d.id);if(!p)err('게시글을 찾을 수 없습니다.',404)
  const opts=JSON.parse(p.choices)
  if(path==='delete'){if(p.uid!==uid)err('삭제 권한이 없습니다.',403);await run('DELETE FROM posts WHERE id=? AND uid=?',p.id,uid)}
- else if(path==='vote'){
-  if(p.kind==='poll'&&d.choice===null){
-   await db.batch([q('INSERT INTO history(pid,uid,choice) SELECT pid,uid,NULL FROM ballots WHERE pid=? AND uid=?',p.id,uid),q('DELETE FROM ballots WHERE pid=? AND uid=?',p.id,uid)])
-   return json({ok:true})
-  }
-  if(p.kind!=='poll'||!Number.isInteger(d.choice)||d.choice<0||d.choice>=opts.length)err('선택지를 확인해 주세요.')
-  await db.batch([q('INSERT INTO history(pid,uid,choice) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM ballots WHERE pid=? AND uid=? AND choice=?)',p.id,uid,d.choice,p.id,uid,d.choice),q('INSERT INTO ballots VALUES(?,?,?,?) ON CONFLICT(pid,uid) DO UPDATE SET choice=excluded.choice,public=excluded.public',p.id,uid,d.choice,d.public===true?1:0)])
+ else if(path==='world-result'){
+  if(p.kind!=='world'||!Number.isInteger(d.winner)||d.winner<0||d.winner>=opts.length)err('우승 후보를 확인해 주세요.')
+  await run('INSERT INTO world_results(pid,uid,winner) VALUES(?,?,?) ON CONFLICT(pid,uid) DO UPDATE SET winner=excluded.winner,updated=CURRENT_TIMESTAMP',p.id,uid,d.winner)
+ }else if(path==='vote'){
+  if(p.kind!=='poll')err('투표를 확인해 주세요.')
+  const multi=!!JSON.parse(p.content).multi
+  const choices=multi?(Array.isArray(d.choices)?d.choices:[]):d.choice===null?[]:[d.choice]
+  if(new Set(choices).size!==choices.length||choices.some(i=>!Number.isInteger(i)||i<0||i>=opts.length))err('선택지를 확인해 주세요.')
+  if(!choices.length){await db.batch([q('INSERT INTO history(pid,uid,choice) SELECT pid,uid,NULL FROM ballots WHERE pid=? AND uid=?',p.id,uid),q('DELETE FROM ballots WHERE pid=? AND uid=?',p.id,uid)]);return json({ok:true})}
+  await db.batch([q('INSERT INTO history(pid,uid,choice) VALUES(?,?,?)',p.id,uid,choices[0]),q('INSERT INTO ballots(pid,uid,choice,public,selections) VALUES(?,?,?,?,?) ON CONFLICT(pid,uid) DO UPDATE SET choice=excluded.choice,public=excluded.public,selections=excluded.selections',p.id,uid,choices[0],d.public===true?1:0,JSON.stringify(choices))])
  }else if(path==='react'){
   if(![-1,0,1].includes(d.val))err('잘못된 값입니다.')
   await run('INSERT INTO reactions VALUES(?,?,?) ON CONFLICT(pid,uid) DO UPDATE SET val=excluded.val',p.id,uid,d.val)

@@ -72,7 +72,7 @@ function richMarkup(post) {
 }
 function postEditorExtras(form,prior) {
   const images=[...(prior?.images||[])], field=form.elements.body;
-  field.parentElement.outerHTML='<section class="compose-document"><div class="compose-toolbar"><button type="button" id="toolbarImage">파일첨부</button><button type="button" id="toolbarPoll">투표</button><select id="editorSize" aria-label="글자 크기"><option>12px</option><option>14px</option><option>16px</option><option>19px</option><option>23px</option><option>29px</option><option>36px</option></select><select id="editorFont" aria-label="글꼴"><option value="Arial">Arial</option><option value="Malgun Gothic">맑은 고딕</option><option value="Georgia">Georgia</option><option value="Times New Roman">Times New Roman</option><option value="Courier New">Courier New</option></select><button type="button" id="insertTable">표</button><details id="editorColor"><summary>글자 색</summary><div id="editorColorOptions"></div></details><button type="button" id="toolbarEmoji">이모티콘</button><div id="textAlignment" role="group" aria-label="문단 정렬"><button type="button" data-align="Left" aria-label="왼쪽 정렬" title="왼쪽 정렬">☰</button><button type="button" data-align="Center" aria-label="가운데 정렬" title="가운데 정렬">≡</button><button type="button" data-align="Right" aria-label="오른쪽 정렬" title="오른쪽 정렬">☷</button><button type="button" data-align="Full" aria-label="양쪽 정렬" title="양쪽 정렬">☰</button></div></div><div id="emojiOptions" hidden></div><input id="postImageFiles" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden><div id="postEditor" contenteditable="true" role="textbox" aria-label="본문" aria-multiline="true"></div><p class="note editor-note">복사한 이미지·움짤과 YouTube·Vimeo 링크를 본문에 붙여넣을 수 있습니다.</p></section>';
+  field.parentElement.outerHTML='<section class="compose-document"><div class="compose-toolbar"><button type="button" id="toolbarImage">파일첨부</button><button type="button" id="toolbarPoll">투표</button><select id="editorSize" aria-label="글자 크기"><option>12px</option><option>14px</option><option>16px</option><option>19px</option><option>23px</option><option>29px</option><option>36px</option></select><select id="editorFont" aria-label="글꼴"><option value="Arial">Arial</option><option value="Malgun Gothic">맑은 고딕</option><option value="Georgia">Georgia</option><option value="Times New Roman">Times New Roman</option><option value="Courier New">Courier New</option></select><button type="button" id="insertTable">표</button><details id="editorColor"><summary>글자 색</summary><div id="editorColorOptions"></div></details><button type="button" id="toolbarEmoji">이모티콘</button><button type="button" data-format="bold" title="굵게" aria-label="굵게"><b>B</b></button><button type="button" data-format="italic" title="기울임" aria-label="기울임"><i>I</i></button><button type="button" data-format="underline" title="밑줄" aria-label="밑줄"><u>U</u></button><button type="button" data-format="strikeThrough" title="취소선" aria-label="취소선"><s>S</s></button><button type="button" data-format="hiliteColor" title="형광펜" aria-label="형광펜">▨</button><div id="textAlignment" role="group" aria-label="문단 정렬"><button type="button" data-align="Left" aria-label="왼쪽 정렬" title="왼쪽 정렬"><i class="align-icon align-left"></i></button><button type="button" data-align="Center" aria-label="가운데 정렬" title="가운데 정렬"><i class="align-icon align-center"></i></button><button type="button" data-align="Right" aria-label="오른쪽 정렬" title="오른쪽 정렬"><i class="align-icon align-right"></i></button><button type="button" data-align="Full" aria-label="양쪽 정렬" title="양쪽 정렬"><i class="align-icon align-full"></i></button></div></div><div id="emojiOptions" hidden></div><input id="postImageFiles" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden><div id="postEditor" contenteditable="true" role="textbox" aria-label="본문" aria-multiline="true"></div><p class="note editor-note">복사한 이미지·움짤과 YouTube·Vimeo 링크를 본문에 붙여넣을 수 있습니다.</p></section>';
   const editor=$("postEditor"), status=form.querySelector("[role=status]"), file=$("postImageFiles");
   if(prior?.rich_body!=null){
     editor.innerHTML=safeRich(prior.rich_body);
@@ -113,6 +113,9 @@ function postEditorExtras(form,prior) {
     target.selectNodeContents(wrap);target.collapse(false);
     getSelection().removeAllRanges();getSelection().addRange(target);remember();
   }
+  form.querySelectorAll('[data-format]').forEach(button=>{
+   button.onmousedown=e=>e.preventDefault();button.onclick=()=>{const target=range();editor.focus();getSelection().removeAllRanges();getSelection().addRange(target);document.execCommand(button.dataset.format,false,button.dataset.format==='hiliteColor'?'#fff29c':null);remember()}
+  });
   const alignment=$("textAlignment");
   alignment.onmousedown=event=>{if(event.target.closest("[data-align]"))event.preventDefault();};
   alignment.onclick=event=>{
@@ -127,11 +130,8 @@ function postEditorExtras(form,prior) {
   size.onchange=()=>format("fontSize",size.value);
   $("editorFont").onchange=event=>format("fontFamily",event.target.value);
   $("insertTable").onclick=()=>{
-   const rows=Number(prompt('행 수 (1~20)', '3')),columns=Number(prompt('열 수 (1~10)', '3'));
-   if(!Number.isInteger(rows)||rows<1||rows>20||!Number.isInteger(columns)||columns<1||columns>10)return;
-   const table=document.createElement('table'),body=document.createElement('tbody');
-   for(let i=0;i<rows;i++){const row=document.createElement('tr');for(let j=0;j<columns;j++){const cell=document.createElement('td');cell.append(document.createElement('br'));row.append(cell)}body.append(row)}
-   table.append(body);insert(table,range());
+   const dialog=openSmallDialog('표 만들기','<form id="tableForm"><label class="formlabel">세로 · 행 수 (1~20)<input name="rows" type="number" min="1" max="20" value="3" required></label><label class="formlabel">가로 · 열 수 (1~10)<input name="columns" type="number" min="1" max="10" value="3" required></label><button class="primary">표 삽입</button></form>')
+   dialog.querySelector('form').onsubmit=e=>{e.preventDefault();const rows=Number(e.target.rows.value),columns=Number(e.target.columns.value),table=document.createElement('table'),body=document.createElement('tbody');for(let i=0;i<rows;i++){const row=document.createElement('tr');for(let j=0;j<columns;j++){const cell=document.createElement('td');cell.append(document.createElement('br'));row.append(cell)}body.append(row)}table.append(body);dialog.close();insert(table,range())}
   };
   const colors=[["검정","#000000"],["빨간색","#b32643"],["초록색","#23634f"],["파란색","#2956a6"],["보라색","#76469a"],["주황색","#ac5c00"],["노란색","#f2ca26"],["회색","#707770"]];
   $("editorColorOptions").innerHTML=colors.map(([name,value])=>'<button type="button" data-color="'+value+'" style="color:'+value+'">'+name+'</button>').join("");
@@ -178,7 +178,7 @@ function postEditorExtras(form,prior) {
   file.onchange=event=>{void append([...event.target.files],range());event.target.value="";};
   form.querySelector(".compose-document").insertAdjacentHTML("afterend",prior?.poll?
     '<p class="note">게시된 투표의 항목과 질문은 유지됩니다.</p>':
-    '<section id="pollEditor" hidden><h2>투표</h2><label>질문<input name="pollQuestion" maxlength="120"></label><div id="pollChoices"></div><button type="button" id="addPollChoice">선택지 추가</button><p class="note">최대 15개</p></section>');
+    '<section id="pollEditor" hidden><h2>투표</h2><label><input type="checkbox" id="pollMulti"> 중복 선택 허용</label><label>질문<input name="pollQuestion" maxlength="120"></label><div id="pollChoices"></div><button type="button" id="addPollChoice">선택지 추가</button><p class="note">최대 15개</p></section>');
   $("toolbarPoll").disabled=!!prior?.poll;
   if(!prior?.poll){
     const poll=$("pollEditor"),choices=$("pollChoices"), add=$("addPollChoice");
@@ -218,18 +218,18 @@ function postEditorExtras(form,prior) {
     const body=editor.innerText.replaceAll("\u200b","").trim();
     if(!draft&&!body&&!included.length&&!question&&!prior?.poll)throw new Error("본문에 글 또는 이미지를 입력하세요.");
     if(body.length>5000)throw new Error("본문은 5,000자 이내로 입력하세요.");
-    return {body,rich_body:clone.innerHTML.replaceAll("\u200b",""),images:included,poll:question?{question,options:choices,images:[...form.querySelectorAll(".poll-choice")].filter(row=>row.querySelector("[name=pollChoice]").value.trim()).map(row=>row.dataset.image||null)}:null};
+    return {body,rich_body:clone.innerHTML.replaceAll("\u200b",""),images:included,poll:question?{question,options:choices,multi:!!$('pollMulti')?.checked,images:[...form.querySelectorAll(".poll-choice")].filter(row=>row.querySelector("[name=pollChoice]").value.trim()).map(row=>row.dataset.image||null)}:null};
   };
 }
 function mountPoll(root, id, initial) {
   function draw(poll) {
     const total=poll.counts.reduce((a,b)=>a+b,0);
     root.innerHTML='<h2>'+esc(poll.question)+'</h2>'+poll.options.map((option,i)=>
-      '<button type="button" data-option="'+i+'" aria-pressed="'+(i===poll.choice)+'"><span>'+imageMarkup(poll.images?.[i],"poll-option-image")+esc(option)+'</span><span>'+poll.counts[i]+'표'+(total?' · '+Math.round(poll.counts[i]*100/total)+'%':'')+'</span></button>').join("")+'<p class="note">총 '+total+'표 · 선택한 항목을 다시 누르면 취소됩니다.</p><p role="status"></p>';
+      '<button type="button" data-option="'+i+'" aria-pressed="'+(poll.multi?poll.selected.includes(i):i===poll.choice)+'"><span>'+imageMarkup(poll.images?.[i],"poll-option-image")+esc(option)+'</span><span>'+poll.counts[i]+'표'+(total?' · '+Math.round(poll.counts[i]*100/total)+'%':'')+'</span></button>').join("")+'<p class="note">총 '+total+'표 · 선택한 항목을 다시 누르면 취소됩니다.</p><p role="status"></p>';
     root.querySelectorAll("[data-option]").forEach(button=>button.onclick=async()=>{
       const choice=Number(button.dataset.option);
       root.querySelectorAll("button").forEach(control=>control.disabled=true);
-      try{await api("vote",{id,choice:choice===poll.choice?null:choice,public:$("public").checked});await route();}
+      try{const choices=poll.multi?(poll.selected.includes(choice)?poll.selected.filter(i=>i!==choice):[...poll.selected,choice]):null;await api("vote",{id,choice:choice===poll.choice?null:choice,choices,public:$("public").checked});await route();}
       catch(error){
         root.querySelector("[role=status]").textContent=error.message;
         root.querySelectorAll("button").forEach(control=>control.disabled=false);
