@@ -72,7 +72,7 @@ function richMarkup(post) {
 }
 function postEditorExtras(form,prior) {
   const images=[...(prior?.images||[])], field=form.elements.body;
-  field.parentElement.outerHTML='<section class="compose-document"><div class="compose-toolbar"><button type="button" id="toolbarImage">파일첨부</button><button type="button" id="toolbarPoll">투표</button><select id="editorSize" aria-label="글자 크기"><option>12px</option><option>14px</option><option>16px</option><option>19px</option><option>23px</option><option>29px</option><option>36px</option></select><select id="editorFont" aria-label="글꼴"><option value="Arial">Arial</option><option value="Malgun Gothic">맑은 고딕</option><option value="Georgia">Georgia</option><option value="Times New Roman">Times New Roman</option><option value="Courier New">Courier New</option></select><button type="button" id="insertTable">표</button><details id="editorColor"><summary>글자 색</summary><div id="editorColorOptions"></div></details><button type="button" id="toolbarEmoji">이모티콘</button><button type="button" data-format="bold" title="굵게" aria-label="굵게"><b>B</b></button><button type="button" data-format="italic" title="기울임" aria-label="기울임"><i>I</i></button><button type="button" data-format="underline" title="밑줄" aria-label="밑줄"><u>U</u></button><button type="button" data-format="strikeThrough" title="취소선" aria-label="취소선"><s>S</s></button><button type="button" data-format="hiliteColor" title="형광펜" aria-label="형광펜">▨</button><div id="textAlignment" role="group" aria-label="문단 정렬"><button type="button" data-align="Left" aria-label="왼쪽 정렬" title="왼쪽 정렬"><i class="align-icon align-left"></i></button><button type="button" data-align="Center" aria-label="가운데 정렬" title="가운데 정렬"><i class="align-icon align-center"></i></button><button type="button" data-align="Right" aria-label="오른쪽 정렬" title="오른쪽 정렬"><i class="align-icon align-right"></i></button><button type="button" data-align="Full" aria-label="양쪽 정렬" title="양쪽 정렬"><i class="align-icon align-full"></i></button></div></div><div id="emojiOptions" hidden></div><input id="postImageFiles" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden><div id="postEditor" contenteditable="true" role="textbox" aria-label="본문" aria-multiline="true"></div><p class="note editor-note">복사한 이미지·움짤과 YouTube·Vimeo 링크를 본문에 붙여넣을 수 있습니다.</p></section>';
+  field.parentElement.outerHTML='<section class="compose-document"><div class="compose-toolbar"><button type="button" id="toolbarImage">파일첨부</button><button type="button" id="toolbarPoll">투표</button><select id="editorSize" aria-label="글자 크기"><option>12px</option><option>14px</option><option>16px</option><option>19px</option><option>23px</option><option>29px</option><option>36px</option></select><select id="editorFont" aria-label="글꼴"><option value="Arial">Arial</option><option value="Malgun Gothic">맑은 고딕</option><option value="Georgia">Georgia</option><option value="Times New Roman">Times New Roman</option><option value="Courier New">Courier New</option></select><button type="button" id="insertTable">표</button><details id="editorColor"><summary><span id="currentColor" style="color:#000000">검정색</span> ▾</summary><div id="editorColorOptions"></div></details><button type="button" id="toolbarEmoji">이모티콘</button><button type="button" data-format="bold" title="굵게" aria-label="굵게"><b>B</b></button><button type="button" data-format="italic" title="기울임" aria-label="기울임"><i>I</i></button><button type="button" data-format="underline" title="밑줄" aria-label="밑줄"><u>U</u></button><button type="button" data-format="strikeThrough" title="취소선" aria-label="취소선"><s>S</s></button><details id="highlightMenu"><summary title="형광펜" aria-label="형광펜">▨ <span id="highlightSwatch">■</span> ▾</summary><div id="highlightOptions"></div></details><details id="textAlignment"><summary aria-label="문단 정렬" title="문단 정렬"><i class="align-icon align-left"></i> ▾</summary><div class="alignment-options" role="group" aria-label="문단 정렬"><button type="button" data-align="Left" aria-label="왼쪽 정렬" title="왼쪽 정렬"><i class="align-icon align-left"></i></button><button type="button" data-align="Center" aria-label="가운데 정렬" title="가운데 정렬"><i class="align-icon align-center"></i></button><button type="button" data-align="Right" aria-label="오른쪽 정렬" title="오른쪽 정렬"><i class="align-icon align-right"></i></button><button type="button" data-align="Full" aria-label="양쪽 정렬" title="양쪽 정렬"><i class="align-icon align-full"></i></button></div></details></div><div id="emojiOptions" hidden></div><input id="postImageFiles" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden><div id="postEditor" contenteditable="true" role="textbox" aria-label="본문" aria-multiline="true"></div><p class="note editor-note">복사한 이미지·움짤과 YouTube·Vimeo 링크를 본문에 붙여넣을 수 있습니다.</p></section>';
   const editor=$("postEditor"), status=form.querySelector("[role=status]"), file=$("postImageFiles");
   if(prior?.rich_body!=null){
     editor.innerHTML=safeRich(prior.rich_body);
@@ -88,7 +88,12 @@ function postEditorExtras(form,prior) {
   let selection;
   function remember(){
     const current=getSelection();
-    if(current.rangeCount&&editor.contains(current.anchorNode)&&editor.contains(current.focusNode))selection=current.getRangeAt(0).cloneRange();
+    if(current.rangeCount&&editor.contains(current.anchorNode)&&editor.contains(current.focusNode)){
+     selection=current.getRangeAt(0).cloneRange()
+     form.querySelectorAll('[data-format]').forEach(button=>{const on=document.queryCommandState(button.dataset.format);button.classList.toggle('on',on);button.setAttribute('aria-pressed',String(on))})
+     const align=['Left','Center','Right','Full'].find(name=>document.queryCommandState('justify'+name))||'Left'
+     $('textAlignment').querySelector('summary i').className='align-icon align-'+({Left:'left',Center:'center',Right:'right',Full:'full'}[align])
+    }
   }
   ["keyup","mouseup","input","focusout"].forEach(type=>editor.addEventListener(type,remember));
   function range(){
@@ -124,7 +129,7 @@ function postEditorExtras(form,prior) {
     const target=range();
     editor.focus();getSelection().removeAllRanges();getSelection().addRange(target);
     document.execCommand("justify"+button.dataset.align,false,null);
-    remember();
+    alignment.open=false;remember();
   };
   const size=$("editorSize"),color=$("editorColor");
   size.onchange=()=>format("fontSize",size.value);
@@ -133,7 +138,7 @@ function postEditorExtras(form,prior) {
    const dialog=openSmallDialog('표 만들기','<form id="tableForm"><label class="formlabel">세로 · 행 수 (1~20)<input name="rows" type="number" min="1" max="20" value="3" required></label><label class="formlabel">가로 · 열 수 (1~10)<input name="columns" type="number" min="1" max="10" value="3" required></label><button class="primary">표 삽입</button></form>')
    dialog.querySelector('form').onsubmit=e=>{e.preventDefault();const rows=Number(e.target.rows.value),columns=Number(e.target.columns.value),table=document.createElement('table'),body=document.createElement('tbody');for(let i=0;i<rows;i++){const row=document.createElement('tr');for(let j=0;j<columns;j++){const cell=document.createElement('td');cell.append(document.createElement('br'));row.append(cell)}body.append(row)}table.append(body);dialog.close();insert(table,range())}
   };
-  const colors=[["검정","#000000"],["빨간색","#b32643"],["초록색","#23634f"],["파란색","#2956a6"],["보라색","#76469a"],["주황색","#ac5c00"],["노란색","#f2ca26"],["회색","#707770"]];
+  const colors=[["검정색","#000000"],["빨간색","#b32643"],["초록색","#23634f"],["파란색","#2956a6"],["보라색","#76469a"],["주황색","#ac5c00"],["노란색","#f2ca26"],["회색","#707770"]];
   $("editorColorOptions").innerHTML=colors.map(([name,value])=>'<button type="button" data-color="'+value+'" style="color:'+value+'">'+name+'</button>').join("");
   color.addEventListener("toggle",()=>{
     if(!color.open)return;
@@ -146,8 +151,15 @@ function postEditorExtras(form,prior) {
   });
   $("editorColorOptions").onclick=event=>{
     const option=event.target.closest("[data-color]");
-    if(option){color.open=false;format("color",option.dataset.color);}
+    if(option){color.open=false;$('currentColor').textContent=option.textContent;$('currentColor').style.color=option.dataset.color;format('color',option.dataset.color);}
   };
+  const highlights=[['노란색','#fff29c'],['초록색','#b9f6ca'],['파란색','#b9ddff'],['분홍색','#ffc9df'],['주황색','#ffd29b']]
+  $('highlightOptions').innerHTML=highlights.map(([name,value])=>'<button type="button" data-highlight="'+value+'"><span style="background:'+value+'">　</span> '+name+'</button>').join('')
+  $('highlightSwatch').style.color=highlights[0][1]
+  $('highlightOptions').onmousedown=e=>e.preventDefault()
+  $('highlightOptions').onclick=e=>{const option=e.target.closest('[data-highlight]');if(!option)return;$('highlightMenu').open=false;$('highlightSwatch').style.color=option.dataset.highlight;const target=range();editor.focus();getSelection().removeAllRanges();getSelection().addRange(target);document.execCommand('hiliteColor',false,option.dataset.highlight);remember()}
+  const selectionUpdate=()=>{if(!editor.isConnected){document.removeEventListener('selectionchange',selectionUpdate);return}remember()}
+  document.addEventListener('selectionchange',selectionUpdate)
   const emojis=$("emojiOptions");
   emojis.innerHTML=[..."😀😂👏⚽🔥🏆👍🎉😮"].map(symbol=>'<button type="button">'+symbol+'</button>').join("");
   $("toolbarEmoji").onclick=()=>{emojis.hidden=!emojis.hidden;};
@@ -385,10 +397,22 @@ function openSmallDialog(title,content) {
   const dialog=document.createElement("dialog");
   dialog.className="small-dialog";
   dialog.setAttribute("aria-label",title);
-  dialog.innerHTML='<div class="popup-heading"><h2>'+esc(title)+'</h2><button type="button" aria-label="닫기">×</button></div>'+content;
+  dialog.innerHTML='<div class="popup-heading"><button type="button" class="dialog-move" aria-label="팝업 이동" title="끌어서 팝업 이동">✥</button><h2>'+esc(title)+'</h2><button type="button" aria-label="닫기">×</button></div>'+content;
   document.body.append(dialog);
   dialog.firstElementChild.lastElementChild.onclick=()=>dialog.close();
+  enableDialogDrag(dialog,dialog.querySelector('.dialog-move'));
   dialog.addEventListener("close",()=>dialog.remove(),{once:true});
   dialog.showModal();
   return dialog;
+}
+
+function enableDialogDrag(dialog,handle){
+ if(handle.dataset.bound)return;handle.dataset.bound='1'
+ handle.addEventListener('pointerdown',event=>{if(event.button!==0)return;event.preventDefault();const rect=dialog.getBoundingClientRect(),startX=event.clientX,startY=event.clientY;dialog.style.margin='0';dialog.style.left=rect.left+'px';dialog.style.top=rect.top+'px';dialog.style.right='auto';dialog.style.bottom='auto';handle.setPointerCapture(event.pointerId);const move=e=>{dialog.style.left=Math.max(0,Math.min(innerWidth-dialog.offsetWidth,rect.left+e.clientX-startX))+'px';dialog.style.top=Math.max(0,Math.min(innerHeight-dialog.offsetHeight,rect.top+e.clientY-startY))+'px'};handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',()=>handle.removeEventListener('pointermove',move),{once:true});handle.addEventListener('pointercancel',()=>handle.removeEventListener('pointermove',move),{once:true})})
+}
+function askConfirm(message){
+ return new Promise(resolve=>{const dialog=openSmallDialog('확인','<p>'+esc(message)+'</p><div class="controls"><button type="button" data-cancel>취소</button><button type="button" class="primary" data-confirm>확인</button></div>');let result=false;dialog.querySelector('[data-confirm]').onclick=()=>{result=true;dialog.close()};dialog.querySelector('[data-cancel]').onclick=()=>dialog.close();dialog.addEventListener('close',()=>resolve(result),{once:true})})
+}
+function askText(title,value){
+ return new Promise(resolve=>{const dialog=openSmallDialog(title,'<form><label class="formlabel">내용<textarea name="body" maxlength="1500" required></textarea></label><button class="primary">저장</button></form>');const form=dialog.querySelector('form');form.elements.body.value=value;let result=null;form.onsubmit=event=>{event.preventDefault();result=form.elements.body.value;dialog.close()};dialog.addEventListener('close',()=>resolve(result),{once:true});form.elements.body.focus()})
 }

@@ -16,10 +16,17 @@ function media(value){
  if(typeof value!=='string'||!(/^(data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+=*|https:\/\/[^\s]+)$/i.test(value)))err('지원하지 않는 이미지입니다.')
  return value
 }
+function clipData(value){
+ if(!value)return null
+ if(typeof value!=='object'||typeof value.id!=='string'||!/^[a-zA-Z0-9_-]{11}$/.test(value.id))err('YouTube 주소를 확인하세요.')
+ const start=Number(value.start||0),end=value.end==null||value.end===''?null:Number(value.end)
+ if(!Number.isInteger(start)||start<0||start>86400||(end!==null&&(!Number.isInteger(end)||end<=start||end>86400)))err('동영상 시작·종료 시간을 확인하세요.')
+ return {id:value.id,start,end}
+}
 function boardData(raw){
  if(!raw||!Array.isArray(raw.labels)||!Array.isArray(raw.items)||!Array.isArray(raw.order)||raw.labels.length<1||raw.labels.length>12||raw.order.length!==raw.labels.length||raw.items.length<2||raw.items.length>100)err('등급은 1~12개, 항목은 2~100개를 입력하세요.')
  const labels=raw.labels.map(v=>clean(v,24))
- const items=raw.items.map(v=>({name:clean(v.name??'',80,v.image?0:1),image:media(v.image),source:typeof v.source==='string'&&v.source.startsWith('https://')?v.source:null}))
+ const items=raw.items.map(v=>({name:clean(v.name??'',80,(v.image||v.video)?0:1),image:media(v.image),video:clipData(v.video),source:typeof v.source==='string'&&v.source.startsWith('https://')?v.source:null}))
  const flat=raw.order.flat()
  if(!raw.order.every(Array.isArray)||flat.some(i=>!Number.isInteger(i)||i<0||i>=items.length)||flat.length!==new Set(flat).size)err('항목 배치를 확인하세요.')
  return {labels,items,order:raw.order}
@@ -44,12 +51,29 @@ export async function api(req,db){
  const account=()=>{if(!me)err('로그인이 필요합니다.',401)}
  const cookie=(s,ttl)=>'contro_sid='+s+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+ttl+(url.protocol==='https:'?'; Secure':'')
  const session=async(id)=>{const key=random(32);await run('INSERT INTO sessions VALUES(?,?,?)',await digest(key),id,now+2592000);return json({ok:true},{'set-cookie':cookie(key,2592000)})}
- const base='SELECT p.id,p.uid,p.kind,p.cat,p.cats,p.interests,p.views,p.created,p.title,p.body,p.choices,length(COALESCE(json_extract(p.content,\'$.thumbnail\'),json_extract(p.content,\'$.images[0]\'),json_extract(p.content,\'$.board.items[0].image\'),json_extract(p.content,\'$.pollImages[0]\')))>0 has_thumb,CASE WHEN u.guest_key IS NOT NULL THEN \'익명\' ELSE COALESCE(u.nick,\'CONTRO 편집부\') END author,CASE WHEN length(u.photo)>0 THEN u.id END avatar,(SELECT COUNT(*) FROM ballots WHERE pid=p.id) votes,(SELECT COUNT(*) FROM comments WHERE pid=p.id) comments,(SELECT COUNT(*) FROM reactions WHERE pid=p.id AND val=1) up,(SELECT COUNT(*) FROM reactions WHERE pid=p.id AND val=-1) down FROM posts p LEFT JOIN users u ON u.id=p.uid '
+ async function access(row){
+  if(!row||row.kind!=='world')return true
+  const spec=JSON.parse(row.content||'{}').worldAccess||{visibility:'public'}
+  if(spec.visibility==='public'||(uid&&row.uid===uid))return true
+  if(spec.visibility==='private')return false
+  return !!(uid&&spec.hash&&await first('SELECT 1 FROM world_access WHERE pid=? AND uid=? AND secret_hash=?',row.id,uid,spec.hash))
+ }
+ async function protectedPost(id){
+  const row=await first('SELECT id,uid,kind,content FROM posts WHERE id=?',id)
+  if(!row)err('게시글을 찾을 수 없습니다.',404)
+  if(!await access(row)){
+   const mode=JSON.parse(row.content||'{}').worldAccess?.visibility
+   const e=new Error(mode==='friends'?'비밀번호를 입력해 주세요.':'비공개 월드컵입니다.');e.status=mode==='friends'?423:403;e.locked=mode==='friends';throw e
+  }
+  return row
+ }
+ const base='SELECT p.id,p.uid,p.kind,p.cat,p.cats,p.interests,p.views,p.created,p.title,p.body,p.choices,json_extract(p.content,\'$.worldAccess.visibility\') worldVisibility,length(COALESCE(json_extract(p.content,\'$.thumbnail\'),json_extract(p.content,\'$.images[0]\'),json_extract(p.content,\'$.board.items[0].image\'),json_extract(p.content,\'$.pollImages[0]\')))>0 has_thumb,CASE WHEN u.guest_key IS NOT NULL THEN \'익명\' ELSE COALESCE(u.nick,\'CONTRO 편집부\') END author,CASE WHEN length(u.photo)>0 THEN u.id END avatar,(SELECT COUNT(*) FROM ballots WHERE pid=p.id) votes,(SELECT COUNT(*) FROM comments WHERE pid=p.id) comments,(SELECT COUNT(*) FROM reactions WHERE pid=p.id AND val=1) up,(SELECT COUNT(*) FROM reactions WHERE pid=p.id AND val=-1) down FROM posts p LEFT JOIN users u ON u.id=p.uid '
  const post=({uid:authorId,...row})=>({...row,cats:row.cats?JSON.parse(row.cats):[row.cat],interests:JSON.parse(row.interests),choices:JSON.parse(row.choices),mine:uid!==0&&authorId===uid})
  if(req.method==='GET'){
   if(path==='feed'){
    if(!await first('SELECT id FROM posts WHERE id=-1'))await db.batch(seed.map(([id,title,body,cat,kind,opts])=>q('INSERT OR IGNORE INTO posts(id,title,body,cat,kind,choices) VALUES(?,?,?,?,?,?)',id,title,body,cat,kind,JSON.stringify(opts))))
-   const posts=(await all(base+'ORDER BY p.created DESC,p.id DESC')).map(post)
+   const rawPosts=await all(base+"WHERE p.kind<>'world' OR COALESCE(json_extract(p.content,'$.worldAccess.visibility'),'public')<>'private' OR p.uid=? ORDER BY p.created DESC,p.id DESC",uid)
+   const posts=rawPosts.map(post).map(row=>row.kind==='world'&&row.worldVisibility==='friends'&&!row.mine?{...row,body:'',choices:[],has_thumb:0}:row)
    const stored=uid?await first('SELECT details FROM users WHERE id=?',uid):null
    const favorites=stored?JSON.parse(stored.details).interests||[]:[]
    return json({me,guest:!!guest,favorites,categories:[...new Set([...categories,...posts.flatMap(p=>p.cats),...favorites])],posts})
@@ -62,13 +86,14 @@ export async function api(req,db){
   if(path==='activity'){account();return json(await all('SELECT a.post,a.title,a.action,a.created,p.id IS NOT NULL available FROM activity_log a LEFT JOIN posts p ON p.id=a.post WHERE a.uid=? ORDER BY a.created DESC,a.id DESC LIMIT 500',uid))}
   if(path==='my-rankings')return json(uid?await all('SELECT p.id,p.title FROM rankings r JOIN posts p ON r.pid=p.id WHERE r.uid=? ORDER BY r.rowid DESC',uid):[])
   if(path==='drafts')return json(uid?await all('SELECT id,kind,title,updated FROM drafts WHERE uid=? ORDER BY updated DESC',uid):[])
-  if(path==='world-results')return json(await all('SELECT winner,COUNT(*) n FROM world_results WHERE pid=? GROUP BY winner',Number(url.searchParams.get('id'))))
+  if(path==='world-results'){const id=Number(url.searchParams.get('id'));await protectedPost(id);return json(await all('SELECT winner,COUNT(*) n FROM world_results WHERE pid=? GROUP BY winner',id))}
   if(path==='draft'){
    const row=await first('SELECT payload FROM drafts WHERE uid=? AND id=?',uid,url.searchParams.get('id'))
    if(!row)err('임시저장 글을 찾을 수 없습니다.',404)
    return json(JSON.parse(row.payload))
   }
   if(path==='thumb'){
+   await protectedPost(Number(url.searchParams.get('id')))
    const row=await first("SELECT COALESCE(json_extract(content,'$.thumbnail'),json_extract(content,'$.images[0]'),json_extract(content,'$.board.items[0].image'),json_extract(content,'$.pollImages[0]')) image FROM posts WHERE id=?",Number(url.searchParams.get('id')))
    if(!row?.image)err('썸네일이 없습니다.',404)
    if(row.image.startsWith('https://'))return Response.redirect(row.image,302)
@@ -82,9 +107,12 @@ export async function api(req,db){
   if(path==='profile'){account();const info=await first('SELECT details,length(photo)>0 hasPhoto FROM users WHERE id=?',uid);return json({me:{...me,...JSON.parse(info.details),avatar:info.hasPhoto?uid:null},history:await all('SELECT h.choice,h.created,p.title,p.choices,p.id FROM history h JOIN posts p ON p.id=h.pid WHERE h.uid=? ORDER BY h.id DESC LIMIT 100',uid)})}
   if(path==='post'){
    const id=Number(url.searchParams.get('id'))
+   await protectedPost(id)
    if(url.searchParams.has('visit'))await run('UPDATE posts SET views=views+1 WHERE id=?',id)
    const raw=await first(base+'WHERE p.id=?',id);if(!raw)err('게시글을 찾을 수 없습니다.',404)
-   return json({post:{...post(raw),...JSON.parse((await first('SELECT content FROM posts WHERE id=?',id)).content)},mine:await first('SELECT choice,public,selections FROM ballots WHERE pid=? AND uid=?',id,uid),counts:await all('SELECT CAST(j.value AS INTEGER) choice,count(*) n FROM ballots b,json_each(COALESCE(b.selections,json_array(b.choice))) j WHERE b.pid=? GROUP BY j.value',id),
+   const content=JSON.parse((await first('SELECT content FROM posts WHERE id=?',id)).content)
+   const worldVisibility=content.worldAccess?.visibility||'public';delete content.worldAccess
+   return json({post:{...post(raw),...content,worldVisibility},mine:await first('SELECT choice,public,selections FROM ballots WHERE pid=? AND uid=?',id,uid),counts:await all('SELECT CAST(j.value AS INTEGER) choice,count(*) n FROM ballots b,json_each(COALESCE(b.selections,json_array(b.choice))) j WHERE b.pid=? GROUP BY j.value',id),
     days:await all('SELECT date(created) day,count(*) n FROM history WHERE pid=? GROUP BY day ORDER BY day DESC LIMIT 7',id),
     reaction:(await first('SELECT val FROM reactions WHERE pid=? AND uid=?',id,uid))?.val||0,
     comments:await all('SELECT c.id,c.parent,c.body,c.created,c.deleted,CASE WHEN u.guest_key IS NULL THEN u.nick ELSE \'익명\' END nick,CASE WHEN length(u.photo)>0 THEN u.id END avatar,c.uid=? mine,(SELECT count(*) FROM comment_reactions v WHERE v.cid=c.id AND val=1) up,(SELECT count(*) FROM comment_reactions v WHERE v.cid=c.id AND val=-1) down,COALESCE((SELECT val FROM comment_reactions v WHERE v.cid=c.id AND v.uid=?),0) reaction,CASE WHEN b.public=1 THEN COALESCE(b.selections,json_array(b.choice)) END stance FROM comments c JOIN users u ON u.id=c.uid LEFT JOIN ballots b ON b.pid=c.pid AND b.uid=c.uid WHERE c.pid=? ORDER BY c.id',uid,uid,id),
@@ -121,6 +149,14 @@ export async function api(req,db){
  if(['profile','password','logout'].includes(path))account()
  if(!uid)err('익명 참여를 시작하려면 쿠키를 허용해 주세요.',401)
  if(path==='logout'){await run('DELETE FROM sessions WHERE token=?',await digest(token));return json({ok:true},{'set-cookie':cookie('',0)})}
+ if(path==='world-unlock'){
+  const row=await first('SELECT id,kind,content FROM posts WHERE id=?',d.id)
+  if(!row||row.kind!=='world')err('월드컵을 찾을 수 없습니다.',404)
+  const spec=JSON.parse(row.content).worldAccess
+  if(spec?.visibility!=='friends'||!spec.hash||await derive(clean(d.password,128),spec.salt)!==spec.hash)err('비밀번호를 확인해 주세요.',403)
+  await run('INSERT INTO world_access(pid,uid,secret_hash) VALUES(?,?,?) ON CONFLICT(pid,uid) DO UPDATE SET secret_hash=excluded.secret_hash',row.id,uid,spec.hash)
+  return json({ok:true})
+ }
  if(path==='favorite'){
   const name=clean(d.category,40),row=await first('SELECT details FROM users WHERE id=?',uid),details=JSON.parse(row.details)
   const interests=new Set(details.interests||[]);d.value?interests.add(name):interests.delete(name)
@@ -152,7 +188,7 @@ export async function api(req,db){
  }
  if(path==='draft'){
   if(!/^[a-zA-Z0-9-]{16,64}$/.test(d.key)||!['post','tier','world'].includes(d.type))err('임시저장 요청을 확인하세요.')
-  const row=await first('INSERT INTO drafts(id,uid,kind,title,payload) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,payload=excluded.payload,updated=CURRENT_TIMESTAMP WHERE drafts.uid=excluded.uid RETURNING id',d.key,uid,d.type,clean(d.title||'',100,0),JSON.stringify(d))
+  const row=await first('INSERT INTO drafts(id,uid,kind,title,payload) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,payload=excluded.payload,updated=CURRENT_TIMESTAMP WHERE drafts.uid=excluded.uid RETURNING id',d.key,uid,d.type,clean(d.title||'',100,0),JSON.stringify({...d,worldPassword:undefined}))
   if(!row)err('저장 권한이 없습니다.',403)
   return json(row)
  }
@@ -171,7 +207,7 @@ export async function api(req,db){
   const board=['tier','world'].includes(kind)&&d.board?boardData(d.board):previous.board
   const opts=board?board.items.map(v=>v.name):d.choices??(old?JSON.parse(old.choices):[])
   if(!Array.isArray(opts)||(kind!=='text'&&opts.length<2)||opts.length>(['tier','world'].includes(kind)?100:30))err('항목 수를 확인해 주세요.')
-  const choices=opts.map((o,i)=>clean(o,['tier','world'].includes(kind)?80:70,board?.items[i]?.image?0:1))
+  const choices=opts.map((o,i)=>clean(o,['tier','world'].includes(kind)?80:70,(board?.items[i]?.image||board?.items[i]?.video)?0:1))
   if(kind==='poll'&&new Set(choices.map(o=>o.toLowerCase())).size!==choices.length)err('중복된 선택지가 있습니다.')
   const question=kind==='poll'?clean(d.question||previous.question||old?.title||title,120):null
   if(old?.kind==='poll'&&(old.choices!==JSON.stringify(choices)||question!==(previous.question||old.title)))err('게시된 투표의 질문과 선택지는 유지해 주세요.')
@@ -180,7 +216,18 @@ export async function api(req,db){
   const pollImages=kind==='poll'?(d.pollImages??previous.pollImages??[]):[]
   if(!Array.isArray(pollImages)||pollImages.length>choices.length)err('투표 이미지를 확인해 주세요.')
   const multi=old?.kind==='poll'?!!previous.multi:d.multi===true
-  const content={multi,pollImages:pollImages.map(media),board,openTemplate:kind==='tier'&&d.openTemplate===true,question,rich_body:clean(d.rich_body??previous.rich_body??'',90000,0)||null,images:images.map(media),thumbnail:media(d.thumbnail===undefined?previous.thumbnail:d.thumbnail)}
+  let worldAccess
+  if(kind==='world'){
+   const visibility=d.worldVisibility??previous.worldAccess?.visibility??'public'
+   if(!['public','private','friends'].includes(visibility))err('공개 설정을 확인하세요.')
+   worldAccess={visibility}
+   if(visibility==='friends'){
+    if(d.worldPassword){const password=clean(d.worldPassword,128,4),salt=random(16);worldAccess={visibility,salt,hash:await derive(password,salt)}}
+    else if(previous.worldAccess?.visibility==='friends')worldAccess=previous.worldAccess
+    else err('친구 공개 비밀번호를 4자 이상 입력하세요.')
+   }
+  }
+  const content={worldAccess,multi,pollImages:pollImages.map(media),board,openTemplate:kind==='tier'&&d.openTemplate===true,question,rich_body:clean(d.rich_body??previous.rich_body??'',90000,0)||null,images:images.map(media),thumbnail:media(d.thumbnail===undefined?previous.thumbnail:d.thumbnail)}
   const fields=[title,body,cats[0],JSON.stringify(cats),JSON.stringify(interests),kind,JSON.stringify(choices),JSON.stringify(content),key]
   if(old){
    const priorLabels=previous.board?.labels||['S','A','B','C','D']
@@ -191,6 +238,7 @@ export async function api(req,db){
   }
   return json(await first('INSERT INTO posts(title,body,cat,cats,interests,kind,choices,content,draft_key,uid) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(uid,draft_key) DO UPDATE SET draft_key=excluded.draft_key RETURNING id',...fields,uid))
  }
+ await protectedPost(d.id)
  const p=await first('SELECT * FROM posts WHERE id=?',d.id);if(!p)err('게시글을 찾을 수 없습니다.',404)
  const opts=JSON.parse(p.choices)
  if(path==='delete'){if(p.uid!==uid)err('삭제 권한이 없습니다.',403);await run('DELETE FROM posts WHERE id=? AND uid=?',p.id,uid)}
@@ -232,5 +280,5 @@ export async function handle(req,db,assets){
   if(path.startsWith('/api/'))return await api(req,db)
   const asset=assets[path];if(!asset)return new Response('Not found',{status:404})
   return new Response(asset[1],{headers:{'content-type':asset[0], 'x-content-type-options':'nosniff','referrer-policy':'same-origin','content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; connect-src 'self' https://commons.wikimedia.org; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"}})
- }catch(e){if(!e.status)console.error(e.message);return Response.json({error:e.status?e.message:'서버에서 요청을 처리하지 못했습니다.'},{status:e.status||500})}
+ }catch(e){if(!e.status)console.error(e.message);return Response.json({error:e.status?e.message:'서버에서 요청을 처리하지 못했습니다.',locked:!!e.locked},{status:e.status||500})}
 }

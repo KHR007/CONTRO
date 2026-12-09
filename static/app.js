@@ -8,15 +8,15 @@ const date=s=>new Date(s.replace(' ','T')+'Z').toLocaleString('ko-KR',{month:'sh
 const checked=b=>b?' checked':''
 function toast(msg){$('toast').textContent=msg;clearTimeout(timer);timer=setTimeout(()=>$('toast').textContent='',3200)}
 let guestSetup
-const guestActions=new Set(['favorite','draft-delete','world-result','comment-edit','comment-delete','rank-delete','comment-react','draft','create','edit','delete','vote','react','comment','rank'])
+const guestActions=new Set(['world-unlock','favorite','draft-delete','world-result','comment-edit','comment-delete','rank-delete','comment-react','draft','create','edit','delete','vote','react','comment','rank'])
 async function api(path,data){
  if(guestActions.has(path)&&!state?.me&&!state?.guest){
   guestSetup??=api('guest',{}).finally(()=>{guestSetup=null})
   await guestSetup
   state.guest=true
  }
- const res=await fetch('/api/'+path,data===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});const obj=await res.json();if(!res.ok)throw Error(obj.error||'연결을 확인해 주세요.');return obj}
-function openModal(html){box.innerHTML=html;if(!modal.open)modal.showModal();box.querySelector('input,textarea,button')?.focus()}
+ const res=await fetch('/api/'+path,data===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});const obj=await res.json();if(!res.ok){const e=new Error(obj.error||'연결을 확인해 주세요.');e.locked=obj.locked;throw e};return obj}
+function openModal(html){box.innerHTML=html;if(!modal.querySelector('.dialog-move')){const handle=document.createElement('button');handle.type='button';handle.className='dialog-move';handle.textContent='✥';handle.title='끌어서 팝업 이동';handle.setAttribute('aria-label','팝업 이동');modal.prepend(handle);enableDialogDrag(modal,handle)}if(!modal.open)modal.showModal();box.querySelector('input,textarea,button')?.focus()}
 modal.querySelector('.close').onclick=()=>modal.close()
 function auth(join){
  openModal('<h2>'+ (join?'회원가입':'로그인')+'</h2><form id="authform"><label class="formlabel">아이디<input name="login" autocomplete="username" required maxlength="32"></label>'+(join?'<label class="formlabel">닉네임<input name="nick" required maxlength="24"></label>':'')+'<label class="formlabel">비밀번호<input type="password" name="password" autocomplete="'+(join?'new-password':'current-password')+'" required minlength="'+(join?8:1)+'"></label><span class="notice"></span><button class="primary">'+(join?'가입하기':'로그인')+'</button><button type="button" id="swap">'+(join?'기존 계정으로 로그인':'새 계정 만들기')+'</button></form>')
@@ -31,7 +31,8 @@ function navPost(id){const h='#p/'+id;if(location.hash===h)route();else location
 async function route(){
  const seq=++serial,h=location.hash.slice(1);try{
  const feed=await api('feed');if(seq!==serial)return;state=feed;$('account').textContent=state.me?'내 정보':'로그인'
- $('homeLink').classList.toggle('active',h!=='tiers');$('tierLink').classList.toggle('active',h==='tiers')
+ const active=h.startsWith('b/')?h.split('/')[1]:h==='tiers'?'tier':h==='worlds'?'world':h.startsWith('c/')?'post':''
+ $('homeLink').classList.toggle('active',!active);$('boardsLink').classList.toggle('active',active==='post');$('tierLink').classList.toggle('active',active==='tier');$('worldLink').classList.toggle('active',active==='world')
  const [path,search='']=h.split('?'),[section,arg]=path.split('/'),params=new URLSearchParams(search)
  if(section!=='p')lastViewed=null
  if(section==='p'){
@@ -40,10 +41,12 @@ async function route(){
  }else if(section==='write'){await writer(['tier','world'].includes(arg)?arg:'post',params,seq)}
  else if(section==='profile'&&state.me){const [d,drafts,activities]=await Promise.all([api('profile'),api('drafts'),api('activity')]);if(seq===serial){profile(d);main.querySelector('.stack').insertAdjacentHTML('beforeend','<section class="panel"><details><summary>내 활동내역</summary>'+(activities.map(a=>'<p>'+(a.available?'<a href="#p/'+a.post+'">'+esc(a.title)+'</a>':esc(a.title||'삭제된 게시글'))+' · '+esc(a.action)+'<br><small>'+date(a.created)+'</small></p>').join('')||'<p class="muted">활동 내역이 없습니다.</p>')+'</details></section>'+draftList(drafts))}}
  else if(section==='drafts'){const rows=await api('drafts');if(seq===serial)main.innerHTML='<div class="detail"><div class="breadcrumbs"><a href="#">홈피드</a> / 임시저장함</div>'+draftList(rows)+'</div>'}
- else if(section==='tiers')gallery(null,true)
- else if(section==='c'&&state.categories.includes(decodeURIComponent(arg)))gallery(decodeURIComponent(arg),false)
- else homeFeed(section==='home'?arg:1,params.get('q')||'')
- }catch(e){if(seq===serial)main.innerHTML='<div class="panel"><h2>페이지를 열 수 없습니다</h2><p>'+esc(e.message)+'</p><a href="#">홈피드로 돌아가기</a></div>'}finally{if(seq===serial)mountBack()}
+ else if(section==='tiers')gallery(null,'tier')
+ else if(section==='worlds')gallery(null,'world')
+ else if(section==='c'&&state.categories.includes(decodeURIComponent(arg)))gallery(decodeURIComponent(arg),'post')
+ else if(section==='b'&&['post','tier','world'].includes(arg)){const category=path.split('/')[2];gallery(category?decodeURIComponent(category):null,arg)}
+ else homeFeed(section==='home'?arg:1,params.get('q')||'',params.get('mode')==='favorites'?'favorites':'live')
+  }catch(e){if(seq===serial){if(e.locked&&h.startsWith('p/')){const id=Number(h.slice(2).split('?')[0]);main.innerHTML='<div class="detail"><div class="breadcrumbs"><a href="#b/world">이상형월드컵 게시판</a> / 친구 공개</div><section class="panel"><h2>친구 공개 월드컵</h2><form id="worldUnlock"><label class="formlabel">비밀번호<input type="password" name="password" required></label><span class="notice"></span><button class="primary">열기</button></form></section></div>';submit('worldUnlock',async d=>{await api('world-unlock',{id,password:d.password});await route()})}else main.innerHTML='<div class="panel"><h2>페이지를 열 수 없습니다</h2><p>'+esc(e.message)+'</p><a href="#">홈피드로 돌아가기</a></div>'}}finally{if(seq===serial)mountBack()}
 }
 let navDepth=Number(history.state?.controDepth)||0
 history.replaceState({...history.state,controDepth:navDepth},'')
@@ -59,7 +62,7 @@ window.addEventListener('hashchange',()=>{navDepth=history.state?.controDepth??n
 const avatar=id=>id?'<img class="avatar" src="/api/avatar?id='+Number(id)+'" alt="" loading="lazy">':''
 const author=(nick,id)=>'<span class="author">'+avatar(id)+esc(nick)+'</span>'
 const markedTitle=p=>esc(p.title)+(p.kind==='poll'?'<span class="poll-mark" role="img" aria-label="투표 포함" title="투표 포함">'+icon('graph')+'</span>':'')
-main.addEventListener('click',async e=>{const button=e.target.closest('[data-draft-delete]');if(!button)return;if(!confirm('이 임시저장 글을 삭제할까요?'))return;try{await api('draft-delete',{key:button.dataset.draftDelete});await route()}catch(err){toast(err.message)}})
+main.addEventListener('click',async e=>{const button=e.target.closest('[data-draft-delete]');if(!button)return;if(!await askConfirm('이 임시저장 글을 삭제할까요?'))return;try{await api('draft-delete',{key:button.dataset.draftDelete});await route()}catch(err){toast(err.message)}})
  const postLink=p=>'<a class="postrow compact-row" href="#p/'+p.id+'">'+(p.has_thumb?'<img class="row-thumb" alt="" src="/api/thumb?id='+p.id+'">':'<span class="row-placeholder"></span>')+'<span class="row-title">'+markedTitle(p)+' <small>['+p.comments+']</small></span><span class="row-author">'+author(p.author,p.avatar)+'</span><span class="row-date">'+date(p.created)+'</span><span class="row-views">'+p.views+'</span><span class="row-votes">'+p.up+'</span></a>'
 
 function showDetail(){
@@ -69,7 +72,7 @@ function showDetail(){
  async function act(path,data){await api(path,{id:p.id,...data});await route()}
  function bind(id,fn){$(id).onclick=()=>Promise.resolve(fn()).catch(e=>toast(e.message))}
  bind('up',()=>act('react',{val:d.reaction===1?0:1}));bind('down',()=>act('react',{val:d.reaction===-1?0:-1}));bind('share',async()=>{try{await navigator.clipboard.writeText(location.href);toast('게시글 주소를 복사했습니다.')}catch{openModal('<h2>게시글 공유</h2><input readonly value="'+esc(location.href)+'">')}})
- if(p.mine){bind('edit',()=>location.hash='write/'+(['tier','world'].includes(p.kind)?p.kind:'post')+'?edit='+p.id);bind('del',async()=>{if(confirm('이 글과 댓글, 참여 결과를 삭제할까요?')){await api('delete',{id:p.id});location.hash=''}})}
+ if(p.mine){bind('edit',()=>location.hash='write/'+(['tier','world'].includes(p.kind)?p.kind:'post')+'?edit='+p.id);bind('del',async()=>{if(await askConfirm('이 글과 댓글, 참여 결과를 삭제할까요?')){await api('delete',{id:p.id});location.hash=''}})}
  if(p.kind==='poll'){mountPoll($('sportsPoll'),p.id,{question:p.question||p.title,options:p.choices,images:p.pollImages||[],counts,choice:d.mine?.choice,multi:!!p.multi,selected:d.mine?(d.mine.selections?JSON.parse(d.mine.selections):[d.mine.choice]):[]});$('public').onchange=()=>{if(d.mine)act('vote',{choice:d.mine.choice,choices:d.mine.selections?JSON.parse(d.mine.selections):[d.mine.choice],public:$('public').checked}).catch(e=>toast(e.message))}}
  if(p.kind==='tier')tierDetail();if(p.kind==='world')worldDetail();discussion()
 }
@@ -86,8 +89,8 @@ function discussion(){
  $('discussion').innerHTML='<h3>댓글 '+d.comments.length+'</h3>'+tabs+(stance==='split'?'<div class="split">'+p.choices.map((s,i)=>'<div><h4>'+esc(s)+'</h4>'+group(roots.filter(c=>selected(c).includes(i)))+'</div>').join('')+'</div><h4>입장 미표시</h4>'+group(roots.filter(c=>c.stance==null)):group(roots.filter(c=>stance==='all'||(stance==='hidden'?c.stance==null:selected(c).includes(Number(stance))))))+'<form id="commentform">'+(target?'<div>'+esc(target.nick)+'님에게 답글 <button type="button" class="tiny" id="cancelReply">취소</button></div>':'')+'<label class="formlabel">'+(target?'답글':'의견 남기기')+'<textarea name="body" maxlength="1500" required placeholder="생각과 그 이유를 들려주세요."></textarea></label><span class="notice"></span><button class="primary">'+(target?'답글 등록':'댓글 등록')+'</button></form>'
  $('discussion').querySelectorAll('[data-tab]').forEach(b=>{b.classList.toggle('on',b.dataset.tab===stance);b.onclick=()=>{stance=b.dataset.tab;reply=null;discussion()}})
  $('discussion').querySelectorAll('[data-point]').forEach(b=>b.onclick=async()=>{try{await api('comment-react',{id:p.id,cid:Number(b.dataset.cid),val:b.getAttribute('aria-pressed')==='true'?0:Number(b.dataset.point)});await route()}catch(e){toast(e.message)}})
- $('discussion').querySelectorAll('[data-edit-comment]').forEach(b=>b.onclick=async()=>{const c=d.comments.find(x=>x.id===Number(b.dataset.editComment)),body=prompt('댓글 수정',c.body);if(body===null)return;try{await api('comment-edit',{id:p.id,cid:c.id,body});await route()}catch(e){toast(e.message)}})
- $('discussion').querySelectorAll('[data-delete-comment]').forEach(b=>b.onclick=async()=>{if(!confirm('댓글을 삭제할까요?'))return;try{await api('comment-delete',{id:p.id,cid:Number(b.dataset.deleteComment)});await route()}catch(e){toast(e.message)}})
+ $('discussion').querySelectorAll('[data-edit-comment]').forEach(b=>b.onclick=async()=>{const c=d.comments.find(x=>x.id===Number(b.dataset.editComment)),body=await askText('댓글 수정',c.body);if(body===null)return;try{await api('comment-edit',{id:p.id,cid:c.id,body});await route()}catch(e){toast(e.message)}})
+ $('discussion').querySelectorAll('[data-delete-comment]').forEach(b=>b.onclick=async()=>{if(!await askConfirm('댓글을 삭제할까요?'))return;try{await api('comment-delete',{id:p.id,cid:Number(b.dataset.deleteComment)});await route()}catch(e){toast(e.message)}})
  $('discussion').querySelectorAll('[data-reply]').forEach(b=>b.onclick=()=>{reply=Number(b.dataset.reply);discussion();$('commentform').elements.body.focus()});if($('cancelReply'))$('cancelReply').onclick=()=>{reply=null;discussion()}
  submit('commentform',async data=>{await api('comment',{id:p.id,body:data.body,parent:reply});reply=null;await route()})
 }
