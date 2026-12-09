@@ -190,10 +190,11 @@ function postEditorExtras(form,prior) {
   file.onchange=event=>{void append([...event.target.files],range());event.target.value="";};
   form.querySelector(".compose-document").insertAdjacentHTML("afterend",prior?.poll?
     '<p class="note">게시된 투표의 항목과 질문은 유지됩니다.</p>':
-    '<section id="pollEditor" hidden><h2>투표</h2><label><input type="checkbox" id="pollMulti"> 중복 선택 허용</label><label>질문<input name="pollQuestion" maxlength="120"></label><div id="pollChoices"></div><button type="button" id="addPollChoice">선택지 추가</button><p class="note">최대 15개</p></section>');
+    '<section id="pollEditor" hidden><h2>투표</h2><div class="poll-settings"><label><input type="checkbox" id="pollMulti"> 중복 선택 허용</label><label id="pollLimitLabel" hidden>최대 선택 수 <input type="number" id="pollLimit" min="1" max="2" value="2"></label></div><label>질문<input name="pollQuestion" maxlength="120"></label><div id="pollChoices"></div><button type="button" id="addPollChoice">선택지 추가</button><p class="note">최대 15개</p></section>');
   $("toolbarPoll").disabled=!!prior?.poll;
   if(!prior?.poll){
     const poll=$("pollEditor"),choices=$("pollChoices"), add=$("addPollChoice");
+    $('pollMulti').onchange=()=>{$('pollLimitLabel').hidden=!$('pollMulti').checked};
     $("toolbarPoll").onclick=()=>{poll.hidden=!poll.hidden;if(!poll.hidden)form.elements.pollQuestion.focus();};
     function update(){
       [...choices.children].forEach((row,i)=>{
@@ -202,14 +203,17 @@ function postEditorExtras(form,prior) {
         row.querySelector("button").disabled=choices.children.length<=2;
       });
       add.disabled=choices.children.length>=15;
+      const limit=$('pollLimit');limit.max=String(Math.max(2,choices.children.length));if(choices.children.length>=2&&Number(limit.value)>choices.children.length)limit.value=limit.max;
     }
     function appendChoice(){
       if(choices.children.length>=15)return;
       const row=document.createElement("div");
       row.className="poll-choice";
-      row.innerHTML='<input name="pollChoice" maxlength="70"><label class="poll-image-label">사진·움짤<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="선택지 사진"></label><img class="poll-preview" hidden alt="선택지 사진 미리보기"><button type="button">삭제</button>';
+      row.innerHTML='<input name="pollChoice" maxlength="70"><label class="poll-image-label" title="사진 또는 움짤 첨부">📎<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="선택지 사진"></label><img class="poll-preview" hidden alt="선택지 사진 미리보기"><button type="button">삭제</button>';
       const photo=row.querySelector('[type=file]'),preview=row.querySelector('img');
-      photo.onchange=async()=>{try{row.dataset.image=await mediaSource(photo.files[0]);preview.src=row.dataset.image;preview.hidden=false}catch(e){status.textContent=e.message;photo.value=''}};
+      async function attach(source){try{row.dataset.image=await mediaSource(source);preview.src=row.dataset.image;preview.hidden=false;status.textContent=''}catch(e){status.textContent=e.message;photo.value=''}}
+      photo.onchange=()=>{if(photo.files[0])attach(photo.files[0])};
+      row.querySelector('[name=pollChoice]').addEventListener('paste',event=>{const sources=clipboardPictures(event);if(sources.length){event.preventDefault();attach(sources[0])}});
       row.querySelector("button").onclick=()=>{if(choices.children.length>2){row.remove();update();}};
       choices.append(row);update();
     }
@@ -221,6 +225,8 @@ function postEditorExtras(form,prior) {
     const choices=$("pollEditor")?.hidden?[]:[...form.querySelectorAll('[name=pollChoice]')].map(input=>input.value.trim()).filter(Boolean);
     if(!draft&&(question||choices.length)&&(!question||choices.length<2||choices.length>15||choices.some(x=>x.length>70)||new Set(choices.map(x=>x.toLowerCase())).size!==choices.length))
       throw new Error("투표 질문과 서로 다른 선택지 2~15개를 입력하세요. 선택지는 70자 이내입니다.");
+    const limit=$('pollMulti')?.checked?Number($('pollLimit').value):1
+    if(!draft&&$('pollMulti')?.checked&&(!Number.isInteger(limit)||limit<1||limit>choices.length))throw new Error('최대 선택 수를 선택지 개수 이내로 설정하세요.')
     const clone=editor.cloneNode(true), included=[];
     for(const image of clone.querySelectorAll("img")){
       const source=images[Number(image.dataset.asset)];
@@ -230,18 +236,18 @@ function postEditorExtras(form,prior) {
     const body=editor.innerText.replaceAll("\u200b","").trim();
     if(!draft&&!body&&!included.length&&!question&&!prior?.poll)throw new Error("본문에 글 또는 이미지를 입력하세요.");
     if(body.length>5000)throw new Error("본문은 5,000자 이내로 입력하세요.");
-    return {body,rich_body:clone.innerHTML.replaceAll("\u200b",""),images:included,poll:question?{question,options:choices,multi:!!$('pollMulti')?.checked,images:[...form.querySelectorAll(".poll-choice")].filter(row=>row.querySelector("[name=pollChoice]").value.trim()).map(row=>row.dataset.image||null)}:null};
+    return {body,rich_body:clone.innerHTML.replaceAll("\u200b",""),images:included,poll:question?{question,options:choices,multi:!!$('pollMulti')?.checked,maxChoices:limit,images:[...form.querySelectorAll(".poll-choice")].filter(row=>row.querySelector("[name=pollChoice]").value.trim()).map(row=>row.dataset.image||null)}:null};
   };
 }
 function mountPoll(root, id, initial) {
   function draw(poll) {
     const total=poll.counts.reduce((a,b)=>a+b,0);
     root.innerHTML='<h2>'+esc(poll.question)+'</h2>'+poll.options.map((option,i)=>
-      '<button type="button" data-option="'+i+'" aria-pressed="'+(poll.multi?poll.selected.includes(i):i===poll.choice)+'"><span>'+imageMarkup(poll.images?.[i],"poll-option-image")+esc(option)+'</span><span>'+poll.counts[i]+'표'+(total?' · '+Math.round(poll.counts[i]*100/total)+'%':'')+'</span></button>').join("")+'<p class="note">총 '+total+'표 · 선택한 항목을 다시 누르면 취소됩니다.</p><p role="status"></p>';
+      '<button type="button" data-option="'+i+'" aria-pressed="'+(poll.multi?poll.selected.includes(i):i===poll.choice)+'"><span>'+imageMarkup(poll.images?.[i],"poll-option-image")+esc(option)+'</span><span>'+poll.counts[i]+'표'+(poll.voters?' · '+Math.round(poll.counts[i]*100/poll.voters)+'%':'')+'</span></button>').join("")+'<p class="note">총 '+total+'표 · '+(poll.multi?'최대 '+poll.maxChoices+'개 선택 · ':'')+'선택한 항목을 다시 누르면 취소됩니다.</p><p role="status"></p>';
     root.querySelectorAll("[data-option]").forEach(button=>button.onclick=async()=>{
       const choice=Number(button.dataset.option);
       root.querySelectorAll("button").forEach(control=>control.disabled=true);
-      try{const choices=poll.multi?(poll.selected.includes(choice)?poll.selected.filter(i=>i!==choice):[...poll.selected,choice]):null;await api("vote",{id,choice:choice===poll.choice?null:choice,choices,public:$("public").checked});await route();}
+      try{if(poll.multi&&!poll.selected.includes(choice)&&poll.selected.length>=poll.maxChoices)throw Error('최대 '+poll.maxChoices+'개까지 선택할 수 있습니다.');const choices=poll.multi?(poll.selected.includes(choice)?poll.selected.filter(i=>i!==choice):[...poll.selected,choice]):null;await api("vote",{id,choice:choice===poll.choice?null:choice,choices,public:$("public").checked});await route();}
       catch(error){
         root.querySelector("[role=status]").textContent=error.message;
         root.querySelectorAll("button").forEach(control=>control.disabled=false);

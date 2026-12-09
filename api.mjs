@@ -113,9 +113,10 @@ export async function api(req,db){
    const content=JSON.parse((await first('SELECT content FROM posts WHERE id=?',id)).content)
    const worldVisibility=content.worldAccess?.visibility||'public';delete content.worldAccess
    return json({post:{...post(raw),...content,worldVisibility},mine:await first('SELECT choice,public,selections FROM ballots WHERE pid=? AND uid=?',id,uid),counts:await all('SELECT CAST(j.value AS INTEGER) choice,count(*) n FROM ballots b,json_each(COALESCE(b.selections,json_array(b.choice))) j WHERE b.pid=? GROUP BY j.value',id),
+    demographics:await all(`SELECT CAST(j.value AS INTEGER) choice,COUNT(CASE WHEN json_extract(u.details,'$.demographicConsent')=1 AND json_type(u.details,'$.age') IN ('integer','real') THEN 1 END) age_n,AVG(CASE WHEN json_extract(u.details,'$.demographicConsent')=1 AND json_type(u.details,'$.age') IN ('integer','real') THEN json_extract(u.details,'$.age') END) age_avg,COUNT(CASE WHEN json_extract(u.details,'$.demographicConsent')=1 AND json_extract(u.details,'$.gender') IN ('남성','여성','기타') THEN 1 END) gender_n,SUM(CASE WHEN json_extract(u.details,'$.demographicConsent')=1 AND json_extract(u.details,'$.gender')='남성' THEN 1 ELSE 0 END) male,SUM(CASE WHEN json_extract(u.details,'$.demographicConsent')=1 AND json_extract(u.details,'$.gender')='여성' THEN 1 ELSE 0 END) female,SUM(CASE WHEN json_extract(u.details,'$.demographicConsent')=1 AND json_extract(u.details,'$.gender')='기타' THEN 1 ELSE 0 END) other FROM ballots b JOIN users u ON u.id=b.uid,json_each(COALESCE(b.selections,json_array(b.choice))) j WHERE b.pid=? GROUP BY j.value`,id).then(rows=>rows.map(({age_n,age_avg,gender_n,male,female,other,...row})=>({...row,age_n,age_avg:age_n>=3?age_avg:null,gender_n,gender:gender_n>=3?{male,female,other}:null}))),
     days:await all('SELECT date(created) day,count(*) n FROM history WHERE pid=? GROUP BY day ORDER BY day DESC LIMIT 7',id),
     reaction:(await first('SELECT val FROM reactions WHERE pid=? AND uid=?',id,uid))?.val||0,
-    comments:await all('SELECT c.id,c.parent,c.body,c.created,c.deleted,CASE WHEN u.guest_key IS NULL THEN u.nick ELSE \'익명\' END nick,CASE WHEN length(u.photo)>0 THEN u.id END avatar,c.uid=? mine,(SELECT count(*) FROM comment_reactions v WHERE v.cid=c.id AND val=1) up,(SELECT count(*) FROM comment_reactions v WHERE v.cid=c.id AND val=-1) down,COALESCE((SELECT val FROM comment_reactions v WHERE v.cid=c.id AND v.uid=?),0) reaction,CASE WHEN b.public=1 THEN COALESCE(b.selections,json_array(b.choice)) END stance FROM comments c JOIN users u ON u.id=c.uid LEFT JOIN ballots b ON b.pid=c.pid AND b.uid=c.uid WHERE c.pid=? ORDER BY c.id',uid,uid,id),
+    comments:(await all('SELECT c.id,c.parent,c.body,c.created,c.deleted,CASE WHEN u.guest_key IS NULL THEN u.nick ELSE \'익명\' END nick,CASE WHEN length(u.photo)>0 THEN u.id END avatar,c.uid=? mine,(SELECT count(*) FROM comment_reactions v WHERE v.cid=c.id AND val=1) up,(SELECT count(*) FROM comment_reactions v WHERE v.cid=c.id AND val=-1) down,COALESCE((SELECT val FROM comment_reactions v WHERE v.cid=c.id AND v.uid=?),0) reaction,CASE WHEN b.public=1 THEN COALESCE(b.selections,json_array(b.choice)) END stance FROM comments c LEFT JOIN users u ON u.id=c.uid LEFT JOIN ballots b ON b.pid=c.pid AND b.uid=c.uid WHERE c.pid=? ORDER BY c.id',uid,uid,id)).map(c=>c.deleted?{id:c.id,parent:c.parent,deleted:1,body:'삭제된 댓글입니다.'}:c),
     rankings:await all('SELECT r.rowid result_id,CASE WHEN u.guest_key IS NULL THEN u.nick ELSE \'익명\' END nick,ranks,r.uid=? mine FROM rankings r JOIN users u ON u.id=r.uid WHERE r.pid=? ORDER BY nick',uid,id)})
   }
   err('주소를 확인해 주세요.',404)
@@ -171,7 +172,11 @@ export async function api(req,db){
   const interests=tags(d.interests??[])
   const age=d.age==null||d.age===''?null:Number(d.age)
   if(age!==null&&(!Number.isInteger(age)||age<0||age>130))err('나이를 확인해 주세요.')
-  const details=JSON.stringify({name:clean(d.name??'',60,0),age,job:clean(d.job??'',80,0),residence:clean(d.residence??'',100,0),interests:[...new Set(interests)]})
+  const existing=JSON.parse((await first('SELECT details FROM users WHERE id=?',uid)).details)
+  const gender=d.gender===undefined?(existing.gender||''):d.gender
+  if(!['','남성','여성','기타'].includes(gender))err('성별을 확인해 주세요.')
+  const demographicConsent=d.demographicConsent===undefined?existing.demographicConsent===true:d.demographicConsent===true
+  const details=JSON.stringify({gender,demographicConsent,name:clean(d.name??'',60,0),age,job:clean(d.job??'',80,0),residence:clean(d.residence??'',100,0),interests:[...new Set(interests)]})
   const photo=d.photo??null
   if(photo!==null&&photo!==''){
    if(typeof photo!=='string'||photo.length>140000||!/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(photo)||photo.length%4)err('사진 형식을 확인해 주세요.')
@@ -227,7 +232,9 @@ export async function api(req,db){
     else err('친구 공개 비밀번호를 4자 이상 입력하세요.')
    }
   }
-  const content={worldAccess,multi,pollImages:pollImages.map(media),board,openTemplate:kind==='tier'&&d.openTemplate===true,question,rich_body:clean(d.rich_body??previous.rich_body??'',90000,0)||null,images:images.map(media),thumbnail:media(d.thumbnail===undefined?previous.thumbnail:d.thumbnail)}
+  const maxChoices=kind==='poll'?(multi?(old?.kind==='poll'?(previous.maxChoices??choices.length):Number(d.maxChoices??choices.length)):1):null
+  if(kind==='poll'&&(!Number.isInteger(maxChoices)||maxChoices<1||maxChoices>choices.length))err('최대 선택 수를 확인해 주세요.')
+  const content={worldAccess,multi,maxChoices,pollImages:pollImages.map(media),board,openTemplate:kind==='tier'&&d.openTemplate===true,question,rich_body:clean(d.rich_body??previous.rich_body??'',90000,0)||null,images:images.map(media),thumbnail:media(d.thumbnail===undefined?previous.thumbnail:d.thumbnail)}
   const fields=[title,body,cats[0],JSON.stringify(cats),JSON.stringify(interests),kind,JSON.stringify(choices),JSON.stringify(content),key]
   if(old){
    const priorLabels=previous.board?.labels||['S','A','B','C','D']
@@ -241,7 +248,10 @@ export async function api(req,db){
  await protectedPost(d.id)
  const p=await first('SELECT * FROM posts WHERE id=?',d.id);if(!p)err('게시글을 찾을 수 없습니다.',404)
  const opts=JSON.parse(p.choices)
- if(path==='delete'){if(p.uid!==uid)err('삭제 권한이 없습니다.',403);await run('DELETE FROM posts WHERE id=? AND uid=?',p.id,uid)}
+ if(path==='delete'){
+  if(p.uid!==uid)err('삭제 권한이 없습니다.',403)
+  await db.batch([q('DELETE FROM posts WHERE id=? AND uid=?',p.id,uid),q('DELETE FROM activity_log WHERE post=?',p.id),q("DELETE FROM drafts WHERE uid=? AND CAST(json_extract(payload,'$.id') AS INTEGER)=?",uid,p.id)])
+ }
  else if(path==='world-result'){
   if(p.kind!=='world'||!Number.isInteger(d.winner)||d.winner<0||d.winner>=opts.length)err('우승 후보를 확인해 주세요.')
   await run('INSERT INTO world_results(pid,uid,winner) VALUES(?,?,?) ON CONFLICT(pid,uid) DO UPDATE SET winner=excluded.winner,updated=CURRENT_TIMESTAMP',p.id,uid,d.winner)
@@ -249,6 +259,7 @@ export async function api(req,db){
   if(p.kind!=='poll')err('투표를 확인해 주세요.')
   const multi=!!JSON.parse(p.content).multi
   const choices=multi?(Array.isArray(d.choices)?d.choices:[]):d.choice===null?[]:[d.choice]
+  if(choices.length>(JSON.parse(p.content).maxChoices||opts.length))err('설정된 최대 선택 수를 초과했습니다.')
   if(new Set(choices).size!==choices.length||choices.some(i=>!Number.isInteger(i)||i<0||i>=opts.length))err('선택지를 확인해 주세요.')
   if(!choices.length){await db.batch([q('INSERT INTO history(pid,uid,choice) SELECT pid,uid,NULL FROM ballots WHERE pid=? AND uid=?',p.id,uid),q('DELETE FROM ballots WHERE pid=? AND uid=?',p.id,uid)]);return json({ok:true})}
   await db.batch([q('INSERT INTO history(pid,uid,choice) VALUES(?,?,?)',p.id,uid,choices[0]),q('INSERT INTO ballots(pid,uid,choice,public,selections) VALUES(?,?,?,?,?) ON CONFLICT(pid,uid) DO UPDATE SET choice=excluded.choice,public=excluded.public,selections=excluded.selections',p.id,uid,choices[0],d.public===true?1:0,JSON.stringify(choices))])
@@ -260,9 +271,10 @@ export async function api(req,db){
  }else if(path==='comment-edit'||path==='comment-delete'){
   const row=await first('SELECT id FROM comments WHERE id=? AND pid=? AND uid=? AND deleted=0',d.cid,p.id,uid)
   if(!row)err('댓글 작성자만 변경할 수 있습니다.',403)
-  await run('UPDATE comments SET body=?,deleted=? WHERE id=?',path==='comment-delete'?'삭제된 댓글입니다.':clean(d.body,1500),path==='comment-delete'?1:0,d.cid)
+  if(path==='comment-delete')await db.batch([q('DELETE FROM comment_reactions WHERE cid=?',d.cid),q('DELETE FROM activity_log WHERE comment_id=?',d.cid),q("UPDATE comments SET body='삭제된 댓글입니다.',uid=NULL,created=NULL,deleted=1 WHERE id=?",d.cid)])
+  else await run('UPDATE comments SET body=? WHERE id=?',clean(d.body,1500),d.cid)
  }else if(path==='comment-react'){
-  if(![-1,0,1].includes(d.val)||!await first('SELECT id FROM comments WHERE id=? AND pid=?',d.cid,p.id))err('댓글을 확인하세요.')
+  if(![-1,0,1].includes(d.val)||!await first('SELECT id FROM comments WHERE id=? AND pid=? AND deleted=0',d.cid,p.id))err('댓글을 확인하세요.')
   await run('INSERT INTO comment_reactions VALUES(?,?,?) ON CONFLICT(cid,uid) DO UPDATE SET val=excluded.val',d.cid,uid,d.val)
  }else if(path==='comment'){
   if(d.parent&&!await first('SELECT id FROM comments WHERE id=? AND pid=?',d.parent,p.id))err('원댓글을 확인해 주세요.')
