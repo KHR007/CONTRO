@@ -43,14 +43,13 @@ function homeFeed(page,term='',mode='live'){
  for(const section of ['post','tier','world'])for(const name of state.categories){
   const posts=state.posts.filter(p=>sectionOf(p)===section&&p.cats.includes(name)).sort(byPopularity)
   if(mode==='favorites'&&!state.favorites.includes(name))continue
-  if(mode==='live'&&!posts.length)continue
-  groups.push({name,section,posts,score:posts.length?Math.max(...posts.map(popularity)):0})
+  groups.push({name,section,posts,score:posts.length?Math.max(0,...posts.map(popularity)):0})
  }
  groups.sort((a,b)=>b.score-a.score||b.posts.length-a.posts.length)
  main.innerHTML='<section class="hero"><div><div class="eyebrow">CONTRO / COMMUNITY</div><h1>모든 논란과 이슈를 환영합니다.</h1><p>관심 있는 주제에서 오늘의 인기 토론을 만나보세요.</p></div><div class="art" aria-hidden="true"><i class="speech">✓</i><i class="speech b">≠</i></div></section><div class="row feed-actions"><label class="search">'+icon('search')+'<input id="catFind" type="search" aria-label="게시판 검색" placeholder="게시판 검색"><button type="button" id="catSearch" aria-label="게시판 검색 실행">검색</button></label>'+writeLinks()+'</div><div class="feed-tabs"><a class="btn '+(mode==='live'?'on':'')+'" href="#home/1">Live 핫글</a><a class="btn '+(mode==='favorites'?'on':'')+'" href="#home/1?mode=favorites">내 관심분야 게시판</a></div><div class="feed-grid"></div><nav aria-label="홈피드 페이지" class="pager"></nav>'
  const field=$('catFind');field.value=term
  function draw(page){
-  const query=field.value.trim(),filtered=groups.filter(g=>searchKey(g.name).includes(searchKey(query)))
+  const query=field.value.trim(),filtered=groups.filter((g,i)=>(mode!=='live'||g.posts.length||i<6||query)&&searchKey(g.name).includes(searchKey(query)))
   const pages=Math.ceil(filtered.length/6);page=Math.max(1,Math.min(pages,Number(page)||1))
   main.querySelector('.feed-grid').innerHTML=filtered.slice((page-1)*6,page*6).map(g=>'<section class="panel feed-card"><h3><a href="'+catURL(g.name,g.section)+'">'+esc(g.name)+'</a><small>'+sectionName[g.section]+'</small></h3>'+(g.posts.length?'<ol>'+g.posts.slice(0,3).map(p=>'<li>'+(p.has_thumb?'<img class="feed-thumb" alt="" src="/api/thumb?id='+p.id+'">':'')+'<a href="#p/'+p.id+'">'+markedTitle(p)+'</a><small>댓글 '+p.comments+' · 추천 '+p.up+'</small></li>').join('')+'</ol>':'<p class="muted">아직 게시글이 없습니다.</p>')+'<a class="category-more" href="'+catURL(g.name,g.section)+'">'+esc(g.name)+' 게시판 바로가기</a></section>').join('')||'<p class="panel">'+(mode==='favorites'&&!state.favorites.length?'관심 설정한 게시판이 없습니다.':'검색 결과가 없습니다.')+'</p>'
   main.querySelector('.pager').innerHTML=Array.from({length:pages},(_,i)=>'<a class="btn '+(page===i+1?'primary':'')+'" href="#home/'+(i+1)+'?mode='+mode+(query?'&q='+encodeURIComponent(query):'')+'" aria-label="'+(i+1)+'쪽">'+(i+1)+'</a>').join('')
