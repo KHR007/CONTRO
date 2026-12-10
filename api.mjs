@@ -78,7 +78,16 @@ export async function api(req,db){
    const posts=rawPosts.map(post).map(row=>row.kind==='world'&&row.worldVisibility==='friends'&&!row.mine?{...row,body:'',choices:[],has_thumb:0}:row)
    const stored=uid?await first('SELECT details FROM users WHERE id=?',uid):null
    const favorites=stored?[...new Set((JSON.parse(stored.details).interests||[]).map(canonicalCategory))]:[]
-   return json({me,guest:!!guest,favorites,categories:[...new Set([...categories,...posts.flatMap(p=>p.cats),...favorites])],posts})
+   const allCategories=[...new Set([...categories,...posts.flatMap(p=>p.cats),...favorites])]
+   // Aggregate preferences without exposing individual users, merging old category names.
+   const interested=await all(`SELECT CASE j.value WHEN '음식' THEN '음식·요리' WHEN '영화' THEN '영화·애니·드라마' WHEN '시험' THEN '시험·교육' WHEN '직장' THEN '취업·직장' WHEN '문화·기술' THEN '과학·기술' WHEN '방송' THEN '방송·연예인' ELSE j.value END category,COUNT(DISTINCT u.id) n FROM users u,json_each(CASE WHEN json_valid(u.details) THEN u.details ELSE '{}' END,'$.interests') j WHERE j.type='text' GROUP BY category`)
+   const activeComments=await all('SELECT pid,COUNT(*) n FROM comments WHERE deleted=0 GROUP BY pid')
+   const scores=new Map(allCategories.map(c=>[c,0])),commentCounts=new Map(activeComments.map(r=>[r.pid,r.n]))
+   for(const row of interested)if(scores.has(row.category))scores.set(row.category,scores.get(row.category)+10*row.n)
+   // Only ordinary posts belong to category boards; each selected category receives its activity.
+   for(const p of posts)if(p.kind==='text'||p.kind==='poll')for(const c of p.cats)scores.set(c,(scores.get(c)||0)+p.views+3*(commentCounts.get(p.id)||0)+5*p.votes+2*p.up)
+   const boardOrder=[...allCategories].sort((a,b)=>scores.get(b)-scores.get(a))
+   return json({me,guest:!!guest,favorites,categories:allCategories,boardOrder,posts})
   }
   if(path==='template'){
    const row=await first("SELECT p.id,p.title,p.body,p.cat,p.cats,p.choices,p.content,CASE WHEN u.guest_key IS NULL THEN COALESCE(u.nick,'CONTRO 편집부') ELSE '익명' END author FROM posts p LEFT JOIN users u ON u.id=p.uid WHERE p.id=? AND p.kind IN ('tier','world') AND json_extract(p.content,'$.openTemplate')=1 AND (p.kind='tier' OR COALESCE(json_extract(p.content,'$.worldAccess.visibility'),'public')='public')",Number(url.searchParams.get('id')))
