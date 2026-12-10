@@ -76,10 +76,10 @@ export async function api(req,db){
    const posts=rawPosts.map(post).map(row=>row.kind==='world'&&row.worldVisibility==='friends'&&!row.mine?{...row,body:'',choices:[],has_thumb:0}:row)
    const stored=uid?await first('SELECT details FROM users WHERE id=?',uid):null
    const favorites=stored?JSON.parse(stored.details).interests||[]:[]
-   return json({me,guest:!!guest,favorites,categories:[...new Set([...categories,...posts.flatMap(p=>p.cats),...favorites])],posts})
+   return json({me,guest:!!guest,favorites,categories:[...new Set([...categories,...posts.flatMap(p=>p.cats),...favorites.filter(f=>f!=='영화·애니·드라마')])],posts})
   }
   if(path==='template'){
-   const row=await first("SELECT id,title,body,cat,cats,choices,content FROM posts WHERE id=? AND kind='tier' AND json_extract(content,'$.openTemplate')=1",Number(url.searchParams.get('id')))
+   const row=await first("SELECT id,title,body,cat,cats,choices,content FROM posts WHERE id=? AND kind IN ('tier','world') AND json_extract(content,'$.openTemplate')=1 AND (kind='tier' OR COALESCE(json_extract(content,'$.worldAccess.visibility'),'public')='public')",Number(url.searchParams.get('id')))
    if(!row)err('재사용이 허용된 티어리스트만 복사할 수 있습니다.',403)
    return json({title:row.title,body:row.body,cats:row.cats?JSON.parse(row.cats):[row.cat],choices:JSON.parse(row.choices),board:JSON.parse(row.content).board})
   }
@@ -234,7 +234,7 @@ export async function api(req,db){
   }
   const maxChoices=kind==='poll'?(multi?(old?.kind==='poll'?(previous.maxChoices??choices.length):Number(d.maxChoices??choices.length)):1):null
   if(kind==='poll'&&(!Number.isInteger(maxChoices)||maxChoices<1||maxChoices>choices.length))err('최대 선택 수를 확인해 주세요.')
-  const content={worldAccess,multi,maxChoices,pollImages:pollImages.map(media),board,openTemplate:kind==='tier'&&d.openTemplate===true,question,rich_body:clean(d.rich_body??previous.rich_body??'',90000,0)||null,images:images.map(media),thumbnail:media(d.thumbnail===undefined?previous.thumbnail:d.thumbnail)}
+  const content={worldAccess,multi,maxChoices,pollImages:pollImages.map(media),board,openTemplate:['tier','world'].includes(kind)&&d.openTemplate===true,question,rich_body:clean(d.rich_body??previous.rich_body??'',90000,0)||null,images:images.map(media),thumbnail:media(d.thumbnail===undefined?previous.thumbnail:d.thumbnail)}
   const fields=[title,body,cats[0],JSON.stringify(cats),JSON.stringify(interests),kind,JSON.stringify(choices),JSON.stringify(content),key]
   if(old){
    const priorLabels=previous.board?.labels||['S','A','B','C','D']
@@ -291,6 +291,6 @@ export async function handle(req,db,assets){
   const path=new URL(req.url).pathname
   if(path.startsWith('/api/'))return await api(req,db)
   const asset=assets[path];if(!asset)return new Response('Not found',{status:404})
-  return new Response(asset[1],{headers:{'content-type':asset[0], 'x-content-type-options':'nosniff','referrer-policy':'same-origin','content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; connect-src 'self' https://commons.wikimedia.org; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"}})
+  return new Response(asset[1],{headers:{'content-type':asset[0], 'x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; connect-src 'self' https://commons.wikimedia.org; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"}})
  }catch(e){if(!e.status)console.error(e.message);return Response.json({error:e.status?e.message:'서버에서 요청을 처리하지 못했습니다.',locked:!!e.locked},{status:e.status||500})}
 }

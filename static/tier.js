@@ -31,6 +31,7 @@ function tiles(editor, model, editable) {
     const [label]=model.labels.splice(index,1), [items]=model.order.splice(index,1);
     model.labels.splice(position,0,label);model.order.splice(position,0,items);draw();
   }
+  if(editable)editor.addEventListener('paste',async event=>{const item=event.target.closest('[data-item], [data-rename]');if(!item)return;const files=clipboardPictures(event);if(!files.length)return;event.preventDefault();event.stopPropagation();const index=Number(item.dataset.item??item.dataset.rename);try{model.items[index].image=await mediaSource(files[0]);draw()}catch(error){toast(error.message)}});
   editor.addEventListener("input",event=>{
     if(event.target.matches("[data-label]"))model.labels[Number(event.target.dataset.label)]=event.target.value;
   });
