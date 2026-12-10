@@ -1,4 +1,4 @@
-const categories = ['일상','스포츠','정치','연애','방송','인터넷방송','직장','음식','게임','문화·기술','시험','여행','역사','음악','영화','재테크','종교','기타']
+const categories = ['일상','스포츠','정치','연애','방송','인터넷방송','직장','음식·요리','게임','문화·기술','시험','여행','역사','음악','영화·애니·드라마','음모론','재테크','종교','기타']
 const seed = [
  [-1,'퇴근 후 업무 연락, 어디까지 괜찮을까?','메시지만 남기는 건 괜찮다는 쪽과 퇴근 후에는 업무를 끊어야 한다는 쪽. 여러분의 기준은 어디인가요?','직장','poll',['긴급할 때만','연락 자체를 자제','답장 강요만 없으면']],
  [-2,'영화관 엔딩 크레딧, 끝까지 보는 편인가요?','조명이 켜졌을 때 여러분은 자리를 지키나요?','일상','poll',['끝까지 본다','바로 나간다']],
@@ -7,9 +7,10 @@ const seed = [
  [-5,'친구와 여행할 때 각자 보내는 시간','함께 떠나도 반나절쯤 따로 다니는 여행, 어떤 경험이 있으세요?','일상','text',[]]]
 const err=(msg,status=400)=>{throw Object.assign(new Error(msg),{status})}
 function clean(v,max,min=1){if(typeof v!=='string'||v.trim().length<min||v.trim().length>max)err('입력 길이를 확인해 주세요.');return v.trim()}
+const canonicalCategory=v=>v==='음식'?'음식·요리':v==='영화'?'영화·애니·드라마':v
 function tags(values){
  if(!Array.isArray(values)||values.length>40)err('관심 분야는 40개까지 입력할 수 있습니다.')
- return [...new Set(values.map(v=>clean(v,40)))]
+ return [...new Set(values.map(v=>canonicalCategory(clean(v,40))))]
 }
 function media(value){
  if(!value)return null
@@ -67,21 +68,21 @@ export async function api(req,db){
   }
   return row
  }
- const base='SELECT p.id,p.uid,p.kind,p.cat,p.cats,p.interests,p.views,p.created,p.title,p.body,p.choices,json_extract(p.content,\'$.worldAccess.visibility\') worldVisibility,length(COALESCE(json_extract(p.content,\'$.thumbnail\'),json_extract(p.content,\'$.images[0]\'),json_extract(p.content,\'$.board.items[0].image\'),json_extract(p.content,\'$.pollImages[0]\')))>0 has_thumb,CASE WHEN u.guest_key IS NOT NULL THEN \'익명\' ELSE COALESCE(u.nick,\'CONTRO 편집부\') END author,CASE WHEN length(u.photo)>0 THEN u.id END avatar,(SELECT COUNT(*) FROM ballots WHERE pid=p.id) votes,(SELECT COUNT(*) FROM comments WHERE pid=p.id) comments,(SELECT COUNT(*) FROM reactions WHERE pid=p.id AND val=1) up,(SELECT COUNT(*) FROM reactions WHERE pid=p.id AND val=-1) down FROM posts p LEFT JOIN users u ON u.id=p.uid '
- const post=({uid:authorId,...row})=>({...row,cats:row.cats?JSON.parse(row.cats):[row.cat],interests:JSON.parse(row.interests),choices:JSON.parse(row.choices),mine:uid!==0&&authorId===uid})
+ const base='SELECT p.id,p.uid,p.kind,p.cat,p.cats,p.interests,p.views,p.created,p.title,p.body,p.choices,json_extract(p.content,\'$.worldAccess.visibility\') worldVisibility,json_extract(p.content,\'$.openTemplate\') openTemplate,length(COALESCE(json_extract(p.content,\'$.thumbnail\'),json_extract(p.content,\'$.images[0]\'),json_extract(p.content,\'$.board.items[0].image\'),json_extract(p.content,\'$.pollImages[0]\')))>0 has_thumb,CASE WHEN u.guest_key IS NOT NULL THEN \'익명\' ELSE COALESCE(u.nick,\'CONTRO 편집부\') END author,CASE WHEN length(u.photo)>0 THEN u.id END avatar,(SELECT COUNT(*) FROM ballots WHERE pid=p.id) votes,(SELECT COUNT(*) FROM comments WHERE pid=p.id) comments,(SELECT COUNT(*) FROM reactions WHERE pid=p.id AND val=1) up,(SELECT COUNT(*) FROM reactions WHERE pid=p.id AND val=-1) down FROM posts p LEFT JOIN users u ON u.id=p.uid '
+ const post=({uid:authorId,...row})=>({...row,cat:canonicalCategory(row.cat),cats:[...new Set((row.cats?JSON.parse(row.cats):[row.cat]).map(canonicalCategory))],interests:JSON.parse(row.interests),choices:JSON.parse(row.choices),mine:uid!==0&&authorId===uid})
  if(req.method==='GET'){
   if(path==='feed'){
    if(!await first('SELECT id FROM posts WHERE id=-1'))await db.batch(seed.map(([id,title,body,cat,kind,opts])=>q('INSERT OR IGNORE INTO posts(id,title,body,cat,kind,choices) VALUES(?,?,?,?,?,?)',id,title,body,cat,kind,JSON.stringify(opts))))
    const rawPosts=await all(base+"WHERE p.kind<>'world' OR COALESCE(json_extract(p.content,'$.worldAccess.visibility'),'public')<>'private' OR p.uid=? ORDER BY p.created DESC,p.id DESC",uid)
    const posts=rawPosts.map(post).map(row=>row.kind==='world'&&row.worldVisibility==='friends'&&!row.mine?{...row,body:'',choices:[],has_thumb:0}:row)
    const stored=uid?await first('SELECT details FROM users WHERE id=?',uid):null
-   const favorites=stored?JSON.parse(stored.details).interests||[]:[]
-   return json({me,guest:!!guest,favorites,categories:[...new Set([...categories,...posts.flatMap(p=>p.cats),...favorites.filter(f=>f!=='영화·애니·드라마')])],posts})
+   const favorites=stored?[...new Set((JSON.parse(stored.details).interests||[]).map(canonicalCategory))]:[]
+   return json({me,guest:!!guest,favorites,categories:[...new Set([...categories,...posts.flatMap(p=>p.cats),...favorites])],posts})
   }
   if(path==='template'){
-   const row=await first("SELECT id,title,body,cat,cats,choices,content FROM posts WHERE id=? AND kind IN ('tier','world') AND json_extract(content,'$.openTemplate')=1 AND (kind='tier' OR COALESCE(json_extract(content,'$.worldAccess.visibility'),'public')='public')",Number(url.searchParams.get('id')))
+   const row=await first("SELECT p.id,p.title,p.body,p.cat,p.cats,p.choices,p.content,CASE WHEN u.guest_key IS NULL THEN COALESCE(u.nick,'CONTRO 편집부') ELSE '익명' END author FROM posts p LEFT JOIN users u ON u.id=p.uid WHERE p.id=? AND p.kind IN ('tier','world') AND json_extract(p.content,'$.openTemplate')=1 AND (p.kind='tier' OR COALESCE(json_extract(p.content,'$.worldAccess.visibility'),'public')='public')",Number(url.searchParams.get('id')))
    if(!row)err('재사용이 허용된 티어리스트만 복사할 수 있습니다.',403)
-   return json({title:row.title,body:row.body,cats:row.cats?JSON.parse(row.cats):[row.cat],choices:JSON.parse(row.choices),board:JSON.parse(row.content).board})
+   return json({title:row.title,body:row.body,cats:(row.cats?JSON.parse(row.cats):[row.cat]).map(canonicalCategory),choices:JSON.parse(row.choices),board:JSON.parse(row.content).board,templateSourceId:row.id,templateOrigin:{id:row.id,author:row.author}})
   }
   if(path==='activity'){account();return json(await all('SELECT a.post,a.title,a.action,a.created,p.id IS NOT NULL available FROM activity_log a LEFT JOIN posts p ON p.id=a.post WHERE a.uid=? ORDER BY a.created DESC,a.id DESC LIMIT 500',uid))}
   if(path==='my-rankings')return json(uid?await all('SELECT p.id,p.title FROM rankings r JOIN posts p ON r.pid=p.id WHERE r.uid=? ORDER BY r.rowid DESC',uid):[])
@@ -160,7 +161,7 @@ export async function api(req,db){
  }
  if(path==='favorite'){
   const name=clean(d.category,40),row=await first('SELECT details FROM users WHERE id=?',uid),details=JSON.parse(row.details)
-  const interests=new Set(details.interests||[]);d.value?interests.add(name):interests.delete(name)
+  const interests=new Set((details.interests||[]).map(canonicalCategory));d.value?interests.add(canonicalCategory(name)):interests.delete(canonicalCategory(name))
   details.interests=tags([...interests]);await run('UPDATE users SET details=? WHERE id=?',JSON.stringify(details),uid);return json({interests:details.interests})
  }
  if(path==='draft-delete'){
@@ -234,7 +235,14 @@ export async function api(req,db){
   }
   const maxChoices=kind==='poll'?(multi?(old?.kind==='poll'?(previous.maxChoices??choices.length):Number(d.maxChoices??choices.length)):1):null
   if(kind==='poll'&&(!Number.isInteger(maxChoices)||maxChoices<1||maxChoices>choices.length))err('최대 선택 수를 확인해 주세요.')
-  const content={worldAccess,multi,maxChoices,pollImages:pollImages.map(media),board,openTemplate:['tier','world'].includes(kind)&&d.openTemplate===true,question,rich_body:clean(d.rich_body??previous.rich_body??'',90000,0)||null,images:images.map(media),thumbnail:media(d.thumbnail===undefined?previous.thumbnail:d.thumbnail)}
+  let templateOrigin=previous.templateOrigin||null
+  if(!old&&d.templateSourceId!=null){
+   const source=await first("SELECT p.id,p.kind,p.content,CASE WHEN u.guest_key IS NULL THEN COALESCE(u.nick,'CONTRO 편집부') ELSE '익명' END author FROM posts p LEFT JOIN users u ON u.id=p.uid WHERE p.id=?",Number(d.templateSourceId))
+   const spec=source?JSON.parse(source.content):null
+   if(!source||source.kind!==kind||!spec.openTemplate||(kind==='world'&&(spec.worldAccess?.visibility||'public')!=='public'))err('공개된 원본 템플릿을 확인해 주세요.',403)
+   templateOrigin=spec.templateOrigin||{id:source.id,author:source.author}
+  }
+  const content={templateOrigin,worldAccess,multi,maxChoices,pollImages:pollImages.map(media),board,openTemplate:['tier','world'].includes(kind)&&d.openTemplate===true,question,rich_body:clean(d.rich_body??previous.rich_body??'',90000,0)||null,images:images.map(media),thumbnail:media(d.thumbnail===undefined?previous.thumbnail:d.thumbnail)}
   const fields=[title,body,cats[0],JSON.stringify(cats),JSON.stringify(interests),kind,JSON.stringify(choices),JSON.stringify(content),key]
   if(old){
    const priorLabels=previous.board?.labels||['S','A','B','C','D']
@@ -291,6 +299,6 @@ export async function handle(req,db,assets){
   const path=new URL(req.url).pathname
   if(path.startsWith('/api/'))return await api(req,db)
   const asset=assets[path];if(!asset)return new Response('Not found',{status:404})
-  return new Response(asset[1],{headers:{'content-type':asset[0], 'x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; connect-src 'self' https://commons.wikimedia.org; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"}})
+  return new Response(asset[1],{headers:{'content-type':asset[0], 'x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-src https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com; connect-src 'self' https://commons.wikimedia.org; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"}})
  }catch(e){if(!e.status)console.error(e.message);return Response.json({error:e.status?e.message:'서버에서 요청을 처리하지 못했습니다.',locked:!!e.locked},{status:e.status||500})}
 }
