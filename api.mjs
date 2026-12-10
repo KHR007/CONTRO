@@ -37,6 +37,7 @@ const random=n=>hex(crypto.getRandomValues(new Uint8Array(n)))
 const bytes=s=>new TextEncoder().encode(s)
 const digest=async s=>hex(await crypto.subtle.digest('SHA-256',bytes(s)))
 async function derive(p,s){const key=await crypto.subtle.importKey('raw',bytes(p),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:bytes(s),iterations:100000},key,256))}
+const deletedActivitySQL="action IN ('댓글 삭제','게시글 삭제','티어리스트 삭제','이상형월드컵 삭제','티어리스트 참여 삭제','투표 취소','추천 취소','댓글 반응 취소')"
 const json=(v,headers={})=>Response.json(v,{headers:{'cache-control':'no-store',...headers}})
 export async function api(req,db){
  const url=new URL(req.url),path=url.pathname.slice(5),q=(sql,...args)=>db.prepare(sql).bind(...args)
@@ -84,7 +85,7 @@ export async function api(req,db){
    if(!row)err('재사용이 허용된 티어리스트만 복사할 수 있습니다.',403)
    return json({title:row.title,body:row.body,cats:(row.cats?JSON.parse(row.cats):[row.cat]).map(canonicalCategory),choices:JSON.parse(row.choices),board:JSON.parse(row.content).board,templateSourceId:row.id,templateOrigin:{id:row.id,author:row.author}})
   }
-  if(path==='activity'){account();return json(await all('SELECT a.id,a.post,a.title,a.action,a.created,p.id IS NOT NULL available FROM activity_log a LEFT JOIN posts p ON p.id=a.post WHERE a.uid=? ORDER BY a.created DESC,a.id DESC',uid))}
+  if(path==='activity'){account();return json(await all('SELECT a.id,a.post,a.title,a.action,a.created,p.id IS NOT NULL available FROM activity_log a LEFT JOIN posts p ON p.id=a.post WHERE a.uid=? ORDER BY a.created DESC,a.id DESC',uid).then(rows=>rows.map(row=>({...row,deletable:['댓글 삭제','게시글 삭제','티어리스트 삭제','이상형월드컵 삭제','티어리스트 참여 삭제','투표 취소','추천 취소','댓글 반응 취소'].includes(row.action)}))))}
   if(path==='my-rankings')return json(uid?await all('SELECT p.id,p.title FROM rankings r JOIN posts p ON r.pid=p.id WHERE r.uid=? ORDER BY r.rowid DESC',uid):[])
   if(path==='drafts')return json(uid?await all("SELECT id,kind,title,updated FROM drafts WHERE uid=? AND id NOT LIKE 'progress-%' ORDER BY updated DESC",uid):[])
   if(path==='progress'){const id=Number(url.searchParams.get('id'));const post=await protectedPost(id);if(!uid||!['tier','world'].includes(post.kind))return json({progress:null});const row=await first('SELECT payload FROM drafts WHERE id=? AND uid=?','progress-'+post.kind+'-'+uid+'-'+id,uid);return json({progress:row?JSON.parse(row.payload):null})}
@@ -165,7 +166,7 @@ export async function api(req,db){
   const interests=new Set((details.interests||[]).map(canonicalCategory));d.value?interests.add(canonicalCategory(name)):interests.delete(canonicalCategory(name))
   details.interests=tags([...interests]);await run('UPDATE users SET details=? WHERE id=?',JSON.stringify(details),uid);return json({interests:details.interests})
  }
- if(path==='activity-delete'){account();const row=await first('DELETE FROM activity_log WHERE id=? AND uid=? RETURNING id',Number(d.id),uid);if(!row)err('활동 기록을 찾을 수 없습니다.',404);return json({ok:true})}
+ if(path==='activity-delete'||path==='activity-delete-all'){account();if(path==='activity-delete-all'){await run('DELETE FROM activity_log WHERE uid=? AND '+deletedActivitySQL,uid);return json({ok:true})}const row=await first('DELETE FROM activity_log WHERE id=? AND uid=? AND '+deletedActivitySQL+' RETURNING id',Number(d.id),uid);if(!row)err('삭제할 수 없는 활동 기록입니다.',404);return json({ok:true})}
  if(path==='draft-delete'){
   const result=await first('DELETE FROM drafts WHERE id=? AND uid=? RETURNING id',d.key,uid)
   if(!result)err('임시저장 글을 찾을 수 없습니다.',404);return json({ok:true})
@@ -267,7 +268,7 @@ export async function api(req,db){
  }
  if(path==='delete'){
   if(p.uid!==uid)err('삭제 권한이 없습니다.',403)
-  await db.batch([q('DELETE FROM posts WHERE id=? AND uid=?',p.id,uid),q('DELETE FROM activity_log WHERE post=?',p.id),q("DELETE FROM drafts WHERE uid=? AND CAST(json_extract(payload,'$.id') AS INTEGER)=?",uid,p.id)])
+  await db.batch([q('DELETE FROM posts WHERE id=? AND uid=?',p.id,uid),q('DELETE FROM activity_log WHERE post=?',p.id),q("DELETE FROM drafts WHERE uid=? AND CAST(json_extract(payload,'$.id') AS INTEGER)=?",uid,p.id),q('INSERT INTO activity_log(uid,post,title,action) VALUES(?,NULL,NULL,?)',uid,p.kind==='tier'?'티어리스트 삭제':p.kind==='world'?'이상형월드컵 삭제':'게시글 삭제')])
  }
  else if(path==='world-result'){
   if(p.kind!=='world'||!Number.isInteger(d.winner)||d.winner<0||d.winner>=opts.length)err('우승 후보를 확인해 주세요.')
@@ -288,7 +289,7 @@ export async function api(req,db){
  }else if(path==='comment-edit'||path==='comment-delete'){
   const row=await first('SELECT id FROM comments WHERE id=? AND pid=? AND uid=? AND deleted=0',d.cid,p.id,uid)
   if(!row)err('댓글 작성자만 변경할 수 있습니다.',403)
-  if(path==='comment-delete')await db.batch([q('DELETE FROM comment_reactions WHERE cid=?',d.cid),q('DELETE FROM activity_log WHERE comment_id=?',d.cid),q("UPDATE comments SET body='삭제된 댓글입니다.',uid=NULL,created=NULL,deleted=1 WHERE id=?",d.cid)])
+  if(path==='comment-delete')await db.batch([q('DELETE FROM comment_reactions WHERE cid=?',d.cid),q('DELETE FROM activity_log WHERE comment_id=?',d.cid),q("UPDATE comments SET body='삭제된 댓글입니다.',uid=NULL,created=NULL,deleted=1 WHERE id=?",d.cid),q("INSERT INTO activity_log(uid,post,title,action) VALUES(?,?,?,'댓글 삭제')",uid,p.id,p.title)])
   else await run('UPDATE comments SET body=? WHERE id=?',clean(d.body,1500),d.cid)
  }else if(path==='comment-react'){
   if(![-1,0,1].includes(d.val)||!await first('SELECT id FROM comments WHERE id=? AND pid=? AND deleted=0',d.cid,p.id))err('댓글을 확인하세요.')

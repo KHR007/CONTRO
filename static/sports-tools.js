@@ -406,7 +406,7 @@ function openSmallDialog(title,content) {
   const dialog=document.createElement("dialog");
   dialog.className="small-dialog";
   dialog.setAttribute("aria-label",title);
-  dialog.innerHTML='<div class="popup-heading"><button type="button" class="dialog-move" aria-label="팝업 이동" title="끌어서 팝업 이동">✥</button><h2>'+esc(title)+'</h2><button type="button" aria-label="닫기">×</button></div>'+content;
+  dialog.innerHTML='<div class="popup-heading"><button type="button" class="dialog-move" aria-label="팝업 이동" title="끌어서 팝업 이동"></button><h2>'+esc(title)+'</h2><button type="button" aria-label="닫기">×</button></div>'+content;
   document.body.append(dialog);
   dialog.firstElementChild.lastElementChild.onclick=()=>dialog.close();
   enableDialogDrag(dialog,dialog.querySelector('.dialog-move'));
