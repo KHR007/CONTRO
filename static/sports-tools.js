@@ -7,7 +7,7 @@ function clipboardPictures(event) {
   const template=document.createElement("template");
   template.innerHTML=clipboard.getData("text/html");
   const htmlImages=[...template.content.querySelectorAll("img")].flatMap(img=>[img.getAttribute('data-original'),img.getAttribute('data-src'),img.getAttribute('src')]).filter(src=>src&&(src.startsWith('https://')||src.startsWith('data:image/')));
-  const uri=clipboard.getData('text/uri-list').split(/\r?\n/).find(line=>line.startsWith('https://'));if(uri)htmlImages.push(uri);
+  const uri=clipboard.getData('text/uri-list').split(/\r?\n/).find(line=>line.startsWith('https://'));if(uri)htmlImages.push(uri);const plain=clipboard.getData('text/plain').trim();if(/^https:\/\/[^\s]+\.(gif|webp)(?:[?#].*)?$/i.test(plain))htmlImages.push(plain);
   const gifs=htmlImages.filter(src=>/\.gif(?:[?#]|$)|[?&]format=gif|^data:image\/gif/i.test(src));
   const gifFiles=files.filter(file=>file.type==="image/gif");
   return gifFiles.length?gifFiles:gifs.length?gifs:files.length?files:htmlImages;

@@ -84,9 +84,10 @@ export async function api(req,db){
    if(!row)err('재사용이 허용된 티어리스트만 복사할 수 있습니다.',403)
    return json({title:row.title,body:row.body,cats:(row.cats?JSON.parse(row.cats):[row.cat]).map(canonicalCategory),choices:JSON.parse(row.choices),board:JSON.parse(row.content).board,templateSourceId:row.id,templateOrigin:{id:row.id,author:row.author}})
   }
-  if(path==='activity'){account();return json(await all('SELECT a.post,a.title,a.action,a.created,p.id IS NOT NULL available FROM activity_log a LEFT JOIN posts p ON p.id=a.post WHERE a.uid=? ORDER BY a.created DESC,a.id DESC LIMIT 500',uid))}
+  if(path==='activity'){account();return json(await all('SELECT a.id,a.post,a.title,a.action,a.created,p.id IS NOT NULL available FROM activity_log a LEFT JOIN posts p ON p.id=a.post WHERE a.uid=? ORDER BY a.created DESC,a.id DESC',uid))}
   if(path==='my-rankings')return json(uid?await all('SELECT p.id,p.title FROM rankings r JOIN posts p ON r.pid=p.id WHERE r.uid=? ORDER BY r.rowid DESC',uid):[])
-  if(path==='drafts')return json(uid?await all('SELECT id,kind,title,updated FROM drafts WHERE uid=? ORDER BY updated DESC',uid):[])
+  if(path==='drafts')return json(uid?await all("SELECT id,kind,title,updated FROM drafts WHERE uid=? AND id NOT LIKE 'progress-%' ORDER BY updated DESC",uid):[])
+  if(path==='progress'){const id=Number(url.searchParams.get('id'));const post=await protectedPost(id);if(!uid||!['tier','world'].includes(post.kind))return json({progress:null});const row=await first('SELECT payload FROM drafts WHERE id=? AND uid=?','progress-'+post.kind+'-'+uid+'-'+id,uid);return json({progress:row?JSON.parse(row.payload):null})}
   if(path==='world-results'){const id=Number(url.searchParams.get('id'));await protectedPost(id);return json(await all('SELECT winner,COUNT(*) n FROM world_results WHERE pid=? GROUP BY winner',id))}
   if(path==='draft'){
    const row=await first('SELECT payload FROM drafts WHERE uid=? AND id=?',uid,url.searchParams.get('id'))
@@ -164,6 +165,7 @@ export async function api(req,db){
   const interests=new Set((details.interests||[]).map(canonicalCategory));d.value?interests.add(canonicalCategory(name)):interests.delete(canonicalCategory(name))
   details.interests=tags([...interests]);await run('UPDATE users SET details=? WHERE id=?',JSON.stringify(details),uid);return json({interests:details.interests})
  }
+ if(path==='activity-delete'){account();const row=await first('DELETE FROM activity_log WHERE id=? AND uid=? RETURNING id',Number(d.id),uid);if(!row)err('활동 기록을 찾을 수 없습니다.',404);return json({ok:true})}
  if(path==='draft-delete'){
   const result=await first('DELETE FROM drafts WHERE id=? AND uid=? RETURNING id',d.key,uid)
   if(!result)err('임시저장 글을 찾을 수 없습니다.',404);return json({ok:true})
@@ -256,6 +258,13 @@ export async function api(req,db){
  await protectedPost(d.id)
  const p=await first('SELECT * FROM posts WHERE id=?',d.id);if(!p)err('게시글을 찾을 수 없습니다.',404)
  const opts=JSON.parse(p.choices)
+ if(path==='progress-save'||path==='progress-delete'){
+  if(!['tier','world'].includes(p.kind))err('참여 내용을 확인하세요.')
+  const key='progress-'+p.kind+'-'+uid+'-'+p.id
+  if(path==='progress-delete')await run('DELETE FROM drafts WHERE id=? AND uid=?',key,uid)
+  else {if(!d.progress||typeof d.progress!=='object'||JSON.stringify(d.progress).length>12000)err('참여 내용을 확인하세요.');await run('INSERT INTO drafts(id,uid,kind,title,payload) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=CURRENT_TIMESTAMP WHERE drafts.uid=excluded.uid',key,uid,p.kind,p.title,JSON.stringify(d.progress))}
+  return json({ok:true})
+ }
  if(path==='delete'){
   if(p.uid!==uid)err('삭제 권한이 없습니다.',403)
   await db.batch([q('DELETE FROM posts WHERE id=? AND uid=?',p.id,uid),q('DELETE FROM activity_log WHERE post=?',p.id),q("DELETE FROM drafts WHERE uid=? AND CAST(json_extract(payload,'$.id') AS INTEGER)=?",uid,p.id)])

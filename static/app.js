@@ -11,7 +11,7 @@ function dateLines(value){const text=date(value),match=text.match(/^(.*?)\s+(오
 const checked=b=>b?' checked':''
 function toast(msg){$('toast').textContent=msg;clearTimeout(timer);timer=setTimeout(()=>$('toast').textContent='',3200)}
 let guestSetup
-const guestActions=new Set(['world-unlock','favorite','draft-delete','world-result','comment-edit','comment-delete','rank-delete','comment-react','draft','create','edit','delete','vote','react','comment','rank'])
+const guestActions=new Set(['world-unlock','favorite','draft-delete','world-result','comment-edit','comment-delete','rank-delete','comment-react','draft','progress-save','progress-delete','create','edit','delete','vote','react','comment','rank'])
 async function api(path,data){
  if(guestActions.has(path)&&!state?.me&&!state?.guest){
   guestSetup??=api('guest',{}).finally(()=>{guestSetup=null})
@@ -43,7 +43,7 @@ async function route(){
   const visit=lastViewed!==arg;lastViewed=arg
   const d=await api('post?id='+encodeURIComponent(arg)+(visit?'&visit=1':''));if(seq!==serial)return;detail=d;showDetail()
  }else if(section==='write'){await writer(['tier','world'].includes(arg)?arg:'post',params,seq)}
- else if(section==='profile'&&state.me){const [d,drafts,activities]=await Promise.all([api('profile'),api('drafts'),api('activity')]);if(seq===serial){profile(d);main.querySelector('.stack').insertAdjacentHTML('beforeend','<section class="panel"><details><summary>내 활동내역</summary>'+(activities.map(a=>'<p>'+(a.available?'<a href="#p/'+a.post+'">'+esc(a.title)+'</a>':esc(a.title||'삭제된 게시글'))+' · '+esc(a.action)+'<br><small>'+date(a.created)+'</small></p>').join('')||'<p class="muted">활동 내역이 없습니다.</p>')+'</details></section>'+draftList(drafts))}}
+ else if(section==='profile'&&state.me){const [d,drafts,activities]=await Promise.all([api('profile'),api('drafts'),api('activity')]);if(seq===serial){profile(d);main.querySelector('.stack').insertAdjacentHTML('beforeend','<section class="panel"><details><summary>내 활동내역</summary><div id="activityRows"></div><nav id="activityPages" class="pager"></nav></details></section>'+draftList(drafts));let page=1;const paint=()=>{const rows=activities.slice((page-1)*20,page*20);$('activityRows').innerHTML=rows.map(a=>'<div class="activity-row"><span>'+(a.available?'<a href="#p/'+a.post+'">'+esc(a.title)+'</a>':esc(a.title||'삭제된 게시글'))+' · '+esc(a.action)+'</span><small>'+date(a.created)+'</small><button type="button" class="tiny" data-activity-delete="'+a.id+'">삭제</button></div>').join('')||'<p class="muted">활동 내역이 없습니다.</p>';$('activityPages').innerHTML=Array.from({length:Math.ceil(activities.length/20)},(_,i)=>'<button type="button" data-page="'+(i+1)+'" '+(page===i+1?'class="primary"':'')+'>'+(i+1)+'</button>').join('')};$('activityPages').onclick=e=>{const btn=e.target.closest('[data-page]');if(btn){page=Number(btn.dataset.page);paint()}};$('activityRows').onclick=async e=>{const btn=e.target.closest('[data-activity-delete]');if(!btn)return;try{await api('activity-delete',{id:Number(btn.dataset.activityDelete)});activities.splice(activities.findIndex(a=>a.id===Number(btn.dataset.activityDelete)),1);page=Math.max(1,Math.min(page,Math.ceil(activities.length/20)));paint()}catch(err){toast(err.message)}};paint()}}
  else if(section==='templates'&&['tier','world'].includes(arg))templateGallery(arg)
  else if(section==='drafts'){const rows=await api('drafts');if(seq===serial)main.innerHTML='<div class="detail"><div class="breadcrumbs"><a href="#">홈피드</a> / 임시저장함</div>'+draftList(rows)+'</div>'}
  else if(section==='tiers')gallery(null,'tier')
@@ -68,7 +68,7 @@ const avatar=id=>id?'<img class="avatar" src="/api/avatar?id='+Number(id)+'" alt
 const author=(nick,id)=>'<span class="author">'+avatar(id)+esc(nick)+'</span>'
 const markedTitle=p=>esc(p.title)+(p.kind==='poll'?'<span class="poll-mark" role="img" aria-label="투표 포함" title="투표 포함">'+icon('graph')+'</span>':'')
 main.addEventListener('click',async e=>{const button=e.target.closest('[data-draft-delete]');if(!button)return;if(!await askConfirm('이 임시저장 글을 삭제할까요?'))return;try{await api('draft-delete',{key:button.dataset.draftDelete});await route()}catch(err){toast(err.message)}})
- const postLink=p=>'<a class="postrow compact-row" href="#p/'+p.id+'">'+(p.has_thumb?'<img class="row-thumb" alt="" src="/api/thumb?id='+p.id+'">':'<span class="row-placeholder"></span>')+'<span class="row-title">'+markedTitle(p)+' <small>['+p.comments+']</small></span><span class="row-author">'+author(p.author,p.avatar)+'</span><span class="row-date">'+dateLines(p.created)+'</span><span class="row-views">'+p.views+'</span><span class="row-votes">'+p.up+'</span></a>'
+ const postLink=(p,showBoard=false)=>'<a class="postrow compact-row" href="#p/'+p.id+'">'+(p.has_thumb?'<img class="row-thumb" alt="" src="/api/thumb?id='+p.id+'">':'<span class="row-placeholder"></span>')+'<span class="row-title">'+(showBoard?'<small class="row-board">'+esc(p.cats.join(' · '))+' 게시판</small> ':'')+markedTitle(p)+' <small>['+p.comments+']</small></span><span class="row-author">'+author(p.author,p.avatar)+'</span><span class="row-date">'+dateLines(p.created)+'</span><span class="row-views">'+p.views+'</span><span class="row-votes">'+p.up+'</span></a>'
 
 function showDetail(){
  const d=detail,p=d.post,counts=p.choices.map((_,i)=>d.counts.find(c=>c.choice===i)?.n||0)

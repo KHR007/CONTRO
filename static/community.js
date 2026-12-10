@@ -35,6 +35,7 @@ const popularity=p=>{
  return (p.views+4*(p.up-p.down)+3*p.comments+p.votes)/(1+age/48)
 }
 const byPopularity=(a,b)=>popularity(b)-popularity(a)||b.created.localeCompare(a.created)||b.id-a.id
+const progressShape=items=>JSON.stringify(items.map(i=>[i.name,i.image?.length||0,i.video||null]))
 function boardOf(p){return p.board||{labels:[...'SABCD'],items:(p.choices||[]).map(name=>({name})),order:Array.from({length:5},()=>[])}}
 function writeLinks(cat='',section='post'){
  const suffix=cat?'?cat='+encodeURIComponent(cat):''
@@ -43,11 +44,12 @@ function writeLinks(cat='',section='post'){
 }
 function homeFeed(page,term='',mode='live'){
  const groups=[]
- for(const section of ['post','tier','world'])for(const name of state.categories){
+ for(const section of ['post'])for(const name of state.categories){
   const posts=state.posts.filter(p=>sectionOf(p)===section&&p.cats.includes(name)).sort(byPopularity)
   if(mode==='favorites'&&!state.favorites.includes(name))continue
   groups.push({name,section,posts,score:posts.length?Math.max(0,...posts.map(popularity)):0})
  }
+ if(mode==='favorites')for(const section of ['tier','world']){const posts=state.posts.filter(p=>sectionOf(p)===section&&p.cats.some(c=>state.favorites.includes(c))).sort(byPopularity);if(posts.length)groups.push({name:sectionName[section],section,posts,score:Math.max(0,...posts.map(popularity))})}
  groups.sort((a,b)=>b.score-a.score||b.posts.length-a.posts.length)
  main.innerHTML='<section class="hero"><div><div class="eyebrow">CONTRO / COMMUNITY</div><h1>모든 논란과 이슈를 환영합니다.</h1><p>관심 있는 주제에서 오늘의 인기 토론을 만나보세요.</p></div><div class="art" aria-hidden="true"><i class="speech">✓</i><i class="speech b">≠</i></div></section><div class="row feed-actions">'+searchControl('homeScope')+'<label class="search">'+icon('search')+'<input id="catFind" type="search" aria-label="게시판 검색" placeholder="검색어 검색"><button type="button" id="catSearch" aria-label="게시판 검색 실행">검색</button></label>'+writeLinks()+'</div><div class="feed-tabs"><a class="btn '+(mode==='live'?'on':'')+'" href="#home/1">Live 핫글</a><a class="btn '+(mode==='favorites'?'on':'')+'" href="#home/1?mode=favorites">내 관심분야 게시판</a></div><div class="feed-grid"></div><nav aria-label="홈피드 페이지" class="pager"></nav>'
  const field=$('catFind');field.value=term
@@ -61,7 +63,7 @@ function homeFeed(page,term='',mode='live'){
   }
   const filtered=groups.map(g=>({...g,posts:query?g.posts.filter(p=>searchMatch(p,query,scope)):g.posts})).filter((g,i)=>query?(g.posts.length||(scope==='interest'&&searchKey(g.name).includes(searchKey(query)))):(mode!=='live'||g.posts.length||i<6))
   const pages=Math.ceil(filtered.length/6);page=Math.max(1,Math.min(pages,Number(page)||1))
-  main.querySelector('.feed-grid').innerHTML=filtered.slice((page-1)*6,page*6).map(g=>'<section class="panel feed-card"><h3><a href="'+catURL(g.name,g.section)+'">'+esc(g.name)+'</a><small>'+sectionName[g.section]+'</small></h3>'+(g.posts.length?'<ol>'+g.posts.slice(0,3).map(p=>'<li>'+(p.has_thumb?'<img class="feed-thumb" alt="" src="/api/thumb?id='+p.id+'">':'')+'<a href="#p/'+p.id+'">'+markedTitle(p)+'</a><small>댓글 '+p.comments+' · 추천 '+p.up+'</small></li>').join('')+'</ol>':'<p class="muted">아직 게시글이 없습니다.</p>')+'<a class="category-more" href="'+catURL(g.name,g.section)+'">'+esc(g.name)+' 게시판 바로가기</a></section>').join('')||'<p class="panel">'+(mode==='favorites'&&!state.favorites.length?'관심 설정한 게시판이 없습니다.':'검색 결과가 없습니다.')+'</p>'
+  main.querySelector('.feed-grid').innerHTML=filtered.slice((page-1)*6,page*6).map(g=>'<section class="panel feed-card"><h3><a href="'+(g.section==='post'?catURL(g.name,g.section):'#b/'+g.section)+'">'+esc(g.name)+'</a>'+(g.section==='post'?'<small>'+sectionName[g.section]+'</small>':'')+'</h3>'+(g.posts.length?'<ol>'+g.posts.slice(0,3).map(p=>'<li>'+(p.has_thumb?'<img class="feed-thumb" alt="" src="/api/thumb?id='+p.id+'">':'')+'<a href="#p/'+p.id+'">'+markedTitle(p)+'</a><small>댓글 '+p.comments+' · 추천 '+p.up+'</small></li>').join('')+'</ol>':'<p class="muted">아직 게시글이 없습니다.</p>')+'<a class="category-more" href="'+(g.section==='post'?catURL(g.name,g.section):'#b/'+g.section)+'">'+esc(g.name)+(g.section==='post'?' 게시판':'')+' 바로가기</a></section>').join('')||'<p class="panel">'+(mode==='favorites'&&!state.favorites.length?'관심 설정한 게시판이 없습니다.':'검색 결과가 없습니다.')+'</p>'
   main.querySelector('.pager').innerHTML=Array.from({length:pages},(_,i)=>'<a class="btn '+(page===i+1?'primary':'')+'" href="#home/'+(i+1)+'?mode='+mode+(query?'&q='+encodeURIComponent(query):'')+'" aria-label="'+(i+1)+'쪽">'+(i+1)+'</a>').join('')
  }
  $('catSearch').onclick=()=>draw(1);$('homeScope').onchange=()=>draw(1)
@@ -74,7 +76,7 @@ function gallery(cat,section='post',templates=false){
  const title=templates?'공개 '+(section==='tier'?'티어리스트':'이상형월드컵')+' 템플릿':cat?cat+' · '+sectionName[section]:sectionName[section]
  main.innerHTML='<div class="breadcrumbs"><a href="#">홈피드</a> / '+esc(title)+'</div><section class="galleryHead">'+(!cat?'':'<button id="favorite" class="btn">'+(state.favorites.includes(cat)?'★ 관심 해제':'☆ 관심 설정')+'</button>')+'<h1>'+esc(title)+'</h1>'+writeLinks(cat||'',section)+'</section>'+(['tier','world'].includes(section)?'<div class="template-tabs"><a class="btn" href="#b/'+section+'">게시글</a><a class="btn" href="#templates/'+section+'">공개 '+(section==='tier'?'티어리스트':'이상형월드컵')+' 템플릿</a></div>':'')+'<nav class="filters gallery-nav" aria-label="게시판 이동"><a class="btn '+(!cat?'on':'')+'" href="#b/'+section+'">전체</a>'+state.categories.map(c=>'<a class="btn '+(cat===c?'on':'')+'" href="'+catURL(c,section)+'">'+esc(c)+'</a>').join('')+'</nav><div class="row sectionhead"><h2>게시글 '+list.length+'</h2><div class="controls">'+searchControl('galleryScope')+'<input id="gallerySearch" aria-label="게시글 검색" placeholder="검색어 검색"><select id="gallerySort" aria-label="정렬"><option value="latest">최신순</option><option value="popular"'+(templates?' selected':'')+'>인기순</option><option value="up">추천순</option></select></div></div><div class="compact-header"><span>제목</span><span>작성자</span><span>작성일</span><span>조회</span><span>추천</span></div><div class="list" id="galleryList"></div>'
  if(cat)$('favorite').onclick=async()=>{try{await api('favorite',{category:cat,value:!state.favorites.includes(cat)});await route()}catch(e){toast(e.message)}}
- function draw(){const term=searchKey($('gallerySearch').value),rows=list.filter(p=>searchMatch(p,term,$('galleryScope').value));if($('gallerySort').value==='popular')rows.sort(byPopularity);if($('gallerySort').value==='up')rows.sort((a,b)=>b.up-a.up);$('galleryList').innerHTML=rows.map(postLink).join('')||'<p class="panel">표시할 게시글이 없습니다.</p>'}
+ function draw(){const term=searchKey($('gallerySearch').value),rows=list.filter(p=>searchMatch(p,term,$('galleryScope').value));if($('gallerySort').value==='popular')rows.sort(byPopularity);if($('gallerySort').value==='up')rows.sort((a,b)=>b.up-a.up);$('galleryList').innerHTML=rows.map(p=>postLink(p,cat?false:true)).join('')||'<p class="panel">표시할 게시글이 없습니다.</p>'}
  $('gallerySearch').oninput=draw;$('galleryScope').onchange=draw;$('gallerySort').onchange=draw;draw()
 }
 function templateGallery(section){gallery(null,section,true)}
@@ -133,8 +135,8 @@ async function writer(type,params,seq){
 }
 function confirmTemplate(input,label){input.addEventListener('change',async()=>{if(input.checked&&!await askConfirm('템플릿을 공개하면 다른 이용자가 이 '+label+'의 항목을 복사해 자신의 게시글을 만들 수 있으며 원작자가 표시됩니다. 공개할까요?'))input.checked=false})}
 async function toggleFullscreen(node){try{if(document.fullscreenElement){await document.exitFullscreen()}else if(node.requestFullscreen){await node.requestFullscreen()}else node.classList.toggle('expanded-view')}catch{node.classList.toggle('expanded-view')}}
-function tierDetail(){
- const {post:p,rankings}=detail,board=boardOf(p),root=$('tier'),own=rankings.find(r=>r.mine)
+async function tierDetail(){
+ const {post:p,rankings}=detail,board=boardOf(p),root=$('tier'),own=rankings.find(r=>r.mine),saved=(await api('progress?id='+p.id)).progress
  root.innerHTML='<section class="tier-section"><h2>원본 티어리스트</h2>'+readOnlyTier(board)+'<div class="controls">'+(own?'':'<button id="joinTier" class="primary">참여하기</button>')+'<button id="exportBoard">⬇ 이미지 저장</button><button id="shareTier">'+shareIcon+' 공유</button>'+(p.openTemplate?'<a class="btn" href="#write/tier?from='+p.id+'">이 틀로 새 티어리스트 작성</a>':'')+'</div></section><p role="status" id="tierStatus"></p><div id="participant"></div><section id="mineTier"></section><section id="average"></section>'
  const format=(id,model)=>bindTierExport($(id),$('tierStatus'),p.title,model)
  format('exportBoard',board)
@@ -145,7 +147,7 @@ function tierDetail(){
  for(const sum of Object.values(sums)){sum[0]/=sum[2];sum[1]/=sum[2]}
  $('average').innerHTML='<details class="tier-section"><summary>평균 티어리스트</summary><div id="averageBoard"></div></details>'
  showResults($('averageBoard'),{kind:'tier',board},{count:rankings.length,averages:sums})
- $('joinTier').onclick=()=>{const model={...board,order:own?JSON.parse(own.ranks):board.labels.map(()=>[])};const el=$('participant');el.innerHTML='<section class="tier-section"><h3>내 티어리스트 편집</h3><button type="button" id="tierFullscreen">⛶ 전체화면</button>'+editorBoard()+'<div class="controls"><button id="submitRank" class="primary">저장</button><button id="exportRank">⬇ 이미지 저장</button></div></section>';tiles(el,model,false);$('tierFullscreen').onclick=()=>toggleFullscreen(el);format('exportRank',model);$('submitRank').onclick=async()=>{try{await api('rank',{id:p.id,order:model.order});await route();toast('내 순위를 저장했습니다.')}catch(e){toast(e.message)}}}
+ $('joinTier').onclick=()=>{const valid=saved?.kind==='tier'&&saved.shape===progressShape(board.items)&&Array.isArray(saved.order)&&saved.order.length===board.labels.length;const model={...board,order:valid?saved.order:own?JSON.parse(own.ranks):board.labels.map(()=>[])};const el=$('participant');el.innerHTML='<section class="tier-section"><h3>내 티어리스트 편집</h3><button type="button" id="tierFullscreen">⛶ 전체화면</button>'+editorBoard()+'<div class="controls"><button id="saveTierProgress">임시저장</button><button id="submitRank" class="primary">저장</button><button id="exportRank">⬇ 이미지 저장</button></div></section>';tiles(el,model,false);$('tierFullscreen').onclick=()=>toggleFullscreen(el);format('exportRank',model);$('saveTierProgress').onclick=async()=>{try{await api('progress-save',{id:p.id,progress:{kind:'tier',shape:progressShape(board.items),order:model.order}});toast('참여 내용을 임시저장했습니다.')}catch(e){toast(e.message)}};$('submitRank').onclick=async()=>{try{await api('rank',{id:p.id,order:model.order});await api('progress-delete',{id:p.id});await route();toast('내 순위를 저장했습니다.')}catch(e){toast(e.message)}}}
  if(own&&new URLSearchParams(location.hash.split('?')[1]).has('editRank')){$('mineTier').querySelector('details').open=true;$('joinTier').click()}
 }
 function mountTierTools(form,model,status){
@@ -236,19 +238,20 @@ function bindClipLoop(frame,clip){
  frame.addEventListener('load',()=>{frame.contentWindow?.postMessage(JSON.stringify({event:'listening',id:'contro'}),'https://www.youtube.com');send('addEventListener',['onStateChange'])},{once:true})
 }
 async function worldDetail(){
- const p=detail.post,items=boardOf(p).items,root=$('world');let round=[],next=[],match=0,locked=false
+ const p=detail.post,items=boardOf(p).items,root=$('world');let round=[],next=[],match=0,locked=false;let saved=(await api('progress?id='+p.id)).progress
  const options=[];for(let n=2;n<=items.length;n*=2)options.unshift(n)
- root.innerHTML='<h2>이상형 월드컵</h2><p>후보 수를 선택하고 더 마음에 드는 쪽을 고르세요.</p><div class="controls"><label>시작 라운드 <select id="worldSize">'+options.map(n=>'<option>'+n+'</option>').join('')+'</select></label><button id="worldStart" class="primary">대결 시작</button><button type="button" id="worldFullscreen">⛶ 전체화면</button>'+(p.openTemplate?'<a class="btn" href="#write/world?from='+p.id+'">이 틀로 새 월드컵 작성</a>':'')+'</div><div id="worldMatch"></div><section id="worldStats"></section>'
+ root.innerHTML='<h2>이상형 월드컵</h2><p>후보 수를 선택하고 더 마음에 드는 쪽을 고르세요.</p><div class="controls"><label>시작 라운드 <select id="worldSize">'+options.map(n=>'<option>'+n+'</option>').join('')+'</select></label><button id="worldStart" class="primary">대결 시작</button><button type="button" id="worldFullscreen">⛶ 전체화면</button>'+(p.openTemplate?'<a class="btn" href="#write/world?from='+p.id+'">이 틀로 새 월드컵 작성</a>':'')+'</div><div id="worldMatch"></div><details class="world-results"><summary>누적 우승 결과</summary><section id="worldStats"></section></details>'
  $('worldFullscreen').onclick=()=>toggleFullscreen(root)
- async function stats(){const rows=await api('world-results?id='+p.id),total=rows.reduce((n,r)=>n+r.n,0);$('worldStats').innerHTML='<h3>누적 우승 결과</h3>'+(rows.sort((a,b)=>b.n-a.n).map(r=>'<p>'+esc(items[r.winner]?.name||'이미지 후보')+' · '+r.n+'회 ('+Math.round(r.n/total*100)+'%)</p>').join('')||'<p>아직 참여 결과가 없습니다.</p>')}
+ async function stats(){const rows=await api('world-results?id='+p.id),total=rows.reduce((n,r)=>n+r.n,0);$('worldStats').innerHTML=(rows.sort((a,b)=>b.n-a.n).map(r=>'<p>'+esc(items[r.winner]?.name||'이미지 후보')+' · '+r.n+'회 ('+Math.round(r.n/total*100)+'%)</p>').join('')||'<p>아직 참여 결과가 없습니다.</p>')}
  function draw(){
-  if(round.length===1){const winner=round[0];$('worldMatch').innerHTML='<h3>최종 우승</h3><div class="world-winner">'+imageMarkup(items[winner].image,'world-image')+'<b>'+esc(items[winner].name||'이미지 후보')+'</b></div><p id="worldStatus">결과 저장 중…</p>';if(!locked){locked=true;api('world-result',{id:p.id,winner}).then(()=>{if($('worldStatus'))$('worldStatus').textContent='우승 결과를 저장했습니다.';return stats()}).catch(e=>{$('worldStatus').textContent=e.message;locked=false})}return}
+  if(round.length===1){const winner=round[0];$('worldMatch').innerHTML='<h3>최종 우승</h3><div class="world-winner">'+imageMarkup(items[winner].image,'world-image')+'<b>'+esc(items[winner].name||'이미지 후보')+'</b></div><p id="worldStatus">결과 저장 중…</p>';if(!locked){locked=true;api('world-result',{id:p.id,winner}).then(async()=>{await api('progress-delete',{id:p.id});if($('worldStatus'))$('worldStatus').textContent='우승 결과를 저장했습니다.';return stats()}).catch(e=>{$('worldStatus').textContent=e.message;locked=false})}return}
   const video=item=>item.video?'<iframe class="world-video" referrerpolicy="strict-origin-when-cross-origin" title="후보 동영상" src="https://www.youtube.com/embed/'+encodeURIComponent(item.video.id)+'?origin='+encodeURIComponent(location.origin)+'&start='+item.video.start+(item.video.end?'&end='+item.video.end:'')+'&enablejsapi=1" allowfullscreen></iframe><a class="video-fallback" target="_blank" rel="noopener" href="https://www.youtube.com/watch?v='+encodeURIComponent(item.video.id)+'">YouTube에서 열기</a>':''
-  const pair=round.slice(match*2,match*2+2);$('worldMatch').innerHTML='<h3>'+round.length+'강 · '+(match+1)+' / '+(round.length/2)+'</h3><div class="world-pair">'+pair.map(i=>'<div class="world-contender '+(!items[i].video&&!items[i].image?'text-contender':'')+'">'+video(items[i])+imageMarkup(items[i].image,'world-image')+'<button type="button" data-world="'+i+'"><strong>'+esc(items[i].name||'이미지 후보')+'</strong></button></div>').join('')+'</div>'
+  const pair=round.slice(match*2,match*2+2);$('worldMatch').innerHTML='<h3>'+round.length+'강 · '+(match+1)+' / '+(round.length/2)+'</h3><button type="button" id="saveWorldProgress">임시저장</button><div class="world-pair">'+pair.map(i=>'<div class="world-contender '+(!items[i].video&&!items[i].image?'text-contender':'')+'">'+video(items[i])+imageMarkup(items[i].image,'world-image')+'<button type="button" data-world="'+i+'"><strong>'+esc(items[i].name||'이미지 후보')+'</strong></button></div>').join('')+'</div>'
+  $('saveWorldProgress').onclick=async()=>{try{await api('progress-save',{id:p.id,progress:{kind:'world',shape:progressShape(items),round,next,match}});toast('진행 단계를 임시저장했습니다.')}catch(e){toast(e.message)}};
   $('worldMatch').querySelectorAll('.world-contender').forEach((contender,index)=>{const frame=contender.querySelector('.world-video');if(frame)bindClipLoop(frame,items[pair[index]].video)})
   $('worldMatch').querySelectorAll('[data-world]').forEach(b=>b.onclick=()=>{next.push(Number(b.dataset.world));match++;if(match===round.length/2){round=next;next=[];match=0}draw()})
  }
- $('worldStart').onclick=()=>{round=items.map((_,i)=>i);for(let i=round.length-1;i>0;i--){const j=crypto.getRandomValues(new Uint32Array(1))[0]%(i+1);[round[i],round[j]]=[round[j],round[i]]}round=round.slice(0,Number($('worldSize').value));next=[];match=0;locked=false;draw()};await stats()
+ $('worldStart').onclick=()=>{if(saved?.kind==='world'&&saved.shape===progressShape(items)&&Array.isArray(saved.round)&&Array.isArray(saved.next)&&Number.isInteger(saved.match)&&saved.round.length>=2&&saved.round.length%2===0&&saved.match>=0&&saved.match<saved.round.length/2&&saved.next.length===saved.match&&[...saved.round,...saved.next].every(i=>Number.isInteger(i)&&i>=0&&i<items.length)){round=[...saved.round];next=[...saved.next];match=saved.match;saved=null;locked=false;draw();return}round=items.map((_,i)=>i);for(let i=round.length-1;i>0;i--){const j=crypto.getRandomValues(new Uint32Array(1))[0]%(i+1);[round[i],round[j]]=[round[j],round[i]]}round=round.slice(0,Number($('worldSize').value));next=[];match=0;locked=false;draw()};await stats()
 }
 
 function worldWriter(v,prior,key){
