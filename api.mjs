@@ -1,4 +1,4 @@
-const categories = ['일상','스포츠','정치','연애','방송','인터넷방송','직장','음식·요리','게임','문화·기술','시험','여행','역사','음악','영화·애니·드라마','음모론','재테크','종교','기타']
+const categories = ['일상','스포츠','정치','연애','방송','인터넷방송','취업·직장','음식·요리','게임','문화·기술','시험·교육','여행','역사','음악','영화·애니·드라마','음모론','재테크','종교','기타']
 const seed = [
  [-1,'퇴근 후 업무 연락, 어디까지 괜찮을까?','메시지만 남기는 건 괜찮다는 쪽과 퇴근 후에는 업무를 끊어야 한다는 쪽. 여러분의 기준은 어디인가요?','직장','poll',['긴급할 때만','연락 자체를 자제','답장 강요만 없으면']],
  [-2,'영화관 엔딩 크레딧, 끝까지 보는 편인가요?','조명이 켜졌을 때 여러분은 자리를 지키나요?','일상','poll',['끝까지 본다','바로 나간다']],
@@ -7,7 +7,7 @@ const seed = [
  [-5,'친구와 여행할 때 각자 보내는 시간','함께 떠나도 반나절쯤 따로 다니는 여행, 어떤 경험이 있으세요?','일상','text',[]]]
 const err=(msg,status=400)=>{throw Object.assign(new Error(msg),{status})}
 function clean(v,max,min=1){if(typeof v!=='string'||v.trim().length<min||v.trim().length>max)err('입력 길이를 확인해 주세요.');return v.trim()}
-const canonicalCategory=v=>v==='음식'?'음식·요리':v==='영화'?'영화·애니·드라마':v
+const canonicalCategory=v=>v==='음식'?'음식·요리':v==='영화'?'영화·애니·드라마':v==='시험'?'시험·교육':v==='직장'?'취업·직장':v
 function tags(values){
  if(!Array.isArray(values)||values.length>40)err('관심 분야는 40개까지 입력할 수 있습니다.')
  return [...new Set(values.map(v=>canonicalCategory(clean(v,40))))]

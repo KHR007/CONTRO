@@ -3,7 +3,7 @@ function tiles(editor, model, editable) {
   let picked=null, dragged=null, marker=null, destination=null;
   function card(index){
     const item=model.items[index],label=esc(item.name||'이미지 항목')
-    const face='<button draggable="true" type="button" class="tier-card" data-item="'+index+'" aria-label="'+label+'">'+imageMarkup(item.image,"item-picture")+(editable?'<span class="item-grip" aria-hidden="true">✥</span>'+(item.image?'':'<span aria-hidden="true">⠿</span>'):'<span>'+esc(item.name)+'</span>')+'</button>'
+    const face='<button draggable="true" type="button" class="tier-card" data-item="'+index+'" aria-label="'+label+'">'+imageMarkup(item.image,"item-picture")+(editable?'<span class="item-grip" aria-hidden="true">✥</span>':'<span>'+esc(item.name)+'</span>')+'</button>'
     if(!editable)return face
     return '<div class="editable-item">'+face+'<input class="pool-name" data-rename="'+index+'" maxlength="80" aria-label="항목 이름 수정" placeholder="'+(item.image?'이름 (선택)':'이름')+'" value="'+esc(item.name)+'"><button type="button" data-remove-item="'+index+'" aria-label="'+label+' 삭제">×</button></div>'
   }
@@ -13,6 +13,7 @@ function tiles(editor, model, editable) {
       (editable?'<button class="rank-grip" type="button" draggable="true" data-grade-drag="'+i+'" aria-label="'+esc(name)+' 등급 이동 (위·아래 방향키)">✥</button><input maxlength="24" aria-label="등급 이름" data-label="'+i+'" value="'+esc(name)+'"><button type="button" data-delete="'+i+'" aria-label="등급 삭제">×</button>':esc(name))+
       '</div><div class="tile-zone" tabindex="0" aria-label="'+esc(name)+' 등급" data-rank="'+i+'">'+model.order[i].map(card).join("")+'</div></div>').join("");
     pool.innerHTML=model.items.map((item,i)=>used.has(i)?"":'<div class="pool-card">'+card(i)+'</div>').join("")||'<span class="note">여기로 항목을 끌어 놓으세요.</span>';
+    const count=editor.querySelector(".tier-count");if(count)count.textContent="총 "+model.items.length+"개";
     decorate();
   }
   function decorate(){

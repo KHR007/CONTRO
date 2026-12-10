@@ -3,17 +3,18 @@ function pastedImages(event) {
   return [...(event.clipboardData?.items||[])].filter(item=>item.kind==="file"&&item.type.startsWith("image/")).map(item=>item.getAsFile()).filter(Boolean);
 }
 function clipboardPictures(event) {
-  const files=pastedImages(event), clipboard=event.clipboardData;
+  const files=pastedImages(event), clipboard=event.clipboardData;if(!clipboard)return files;
   const template=document.createElement("template");
   template.innerHTML=clipboard.getData("text/html");
-  const htmlImages=[...template.content.querySelectorAll("img")].map(img=>img.getAttribute("src")||"").filter(src=>/^https:\/\/|^data:image\/gif;base64,/i.test(src));
+  const htmlImages=[...template.content.querySelectorAll("img")].flatMap(img=>[img.getAttribute('data-original'),img.getAttribute('data-src'),img.getAttribute('src')]).filter(src=>src&&(src.startsWith('https://')||src.startsWith('data:image/')));
+  const uri=clipboard.getData('text/uri-list').split(/\r?\n/).find(line=>line.startsWith('https://'));if(uri)htmlImages.push(uri);
   const gifs=htmlImages.filter(src=>/\.gif(?:[?#]|$)|[?&]format=gif|^data:image\/gif/i.test(src));
   const gifFiles=files.filter(file=>file.type==="image/gif");
   return gifFiles.length?gifFiles:gifs.length?gifs:files.length?files:htmlImages;
 }
 async function mediaSource(source) {
   if(typeof source==="string"){
-    if(source.startsWith("data:image/gif;base64,"))return source;
+    if(/^data:image\/(?:gif|png|jpeg|webp);base64,/i.test(source))return source;
     const address=new URL(source);
     if(address.protocol==="https:"&&!address.username&&!address.password)return address.href;
     throw new Error("HTTPS 이미지 주소나 이미지 파일을 붙여넣으세요.");
@@ -277,7 +278,7 @@ async function localImage(file) {
   } finally { bitmap.close(); }
 }
 function editorBoard() {
-  return '<div class="tier-board"></div><h3>항목 보관함</h3><p class="note">항목을 원하는 위치로 끌어 놓으세요. 터치에서는 항목을 선택한 뒤 등급의 빈 곳을 탭하세요.</p><div class="tier-pool" tabindex="0" aria-label="항목 보관함"></div>';
+  return '<div class="tier-board"></div><h3>항목 보관함 <small class="tier-count">총 0개</small></h3><p class="note">항목을 원하는 위치로 끌어 놓으세요. 터치에서는 항목을 선택한 뒤 등급의 빈 곳을 탭하세요.</p><div class="tier-pool" tabindex="0" aria-label="항목 보관함"></div>';
 }
 function miniTier(rows) {
   return '<span class="tier-thumb" aria-hidden="true">'+rows.map(row=>'<span class="mini-row"><b>'+esc(row.label)+'</b>'+row.items.map(item=>imageMarkup(item.image,"mini-image")||'<i>'+esc(item.name.slice(0,2))+'</i>').join("")+'</span>').join("")+'</span>';
