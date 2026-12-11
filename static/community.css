@@ -41,3 +41,10 @@ body{font-size:15px}.top{height:64px}.brand{transform:none;display:inline-flex}.
 .compact-header span:first-child{padding-left:57px}
 .compact-header span:nth-last-child(-n+2),.compact-row .row-views,.compact-row .row-votes{text-align:center}
 @media(max-width:700px){.live-head .compact-header span:first-child{padding-left:49px}}
+
+/* Give the post header, byline and body their own breathing room. */
+.detail article.panel > h1{margin:16px 0 14px}
+.detail article.panel > .rich-document{margin-top:16px;line-height:1.7}
+.detail article.panel > .controls{gap:8px;margin:18px 0 4px}
+.detail article.panel > .controls button{padding:5px 10px;font-size:12px;line-height:1.4}
+.detail article.panel > .controls .ui-symbol{width:14px;height:14px;vertical-align:-2px}
