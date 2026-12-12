@@ -46,6 +46,9 @@ if(db.prepare('PRAGMA user_version').get().user_version===6){
 if(db.prepare('PRAGMA user_version').get().user_version===7){
  db.exec('BEGIN IMMEDIATE');try{if(db.prepare('PRAGMA user_version').get().user_version===7){db.exec(readFileSync('drizzle/0007_rate_limits.sql','utf8'));db.exec('PRAGMA user_version=8')}db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}
 }
+if(db.prepare('PRAGMA user_version').get().user_version===8){
+ db.exec('BEGIN IMMEDIATE');try{if(db.prepare('PRAGMA user_version').get().user_version===8){db.exec(readFileSync('drizzle/0008_reports.sql','utf8'));db.exec('PRAGMA user_version=9')}db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}
+}
 const binding={prepare(sql){return {bind(...args){const st=db.prepare(sql);return {run:()=>st.run(...args),first:()=>st.get(...args)??null,all:()=>({results:st.all(...args)})}}}},batch(stmts){db.exec('BEGIN IMMEDIATE');try{const rows=stmts.map(s=>s.run());db.exec('COMMIT');return rows}catch(e){db.exec('ROLLBACK');throw e}}}
 const files=assets(), port=Number(process.env.CONTRO_PORT||8765),host='127.0.0.1'
 createServer(async(req,res)=>{try{

@@ -168,6 +168,14 @@ export async function api(req,db){
  }
  if(['profile','password','logout'].includes(path))account()
  if(!uid)err('익명 참여를 시작하려면 쿠키를 허용해 주세요.',401)
+ if(path==='report'){
+  const post=await protectedPost(Number(d.id)),cid=d.cid==null?null:Number(d.cid)
+  if(cid!==null&&(!Number.isSafeInteger(cid)||cid<1||!await first('SELECT id FROM comments WHERE id=? AND pid=? AND deleted=0',cid,post.id)))err('신고할 댓글을 찾을 수 없습니다.',404)
+  const reason=clean(d.reason,500,5)
+  if(await first("SELECT id FROM reports WHERE post_id=? AND reporter_id=? AND COALESCE(comment_id,0)=COALESCE(?,0) AND status='접수'",post.id,uid,cid))err('이미 접수한 신고입니다.',409)
+  await run('INSERT INTO reports(post_id,comment_id,reporter_id,reason) VALUES(?,?,?,?)',post.id,cid,uid,reason)
+  return json({ok:true})
+ }
  if(path==='logout'){await run('DELETE FROM sessions WHERE token=?',await digest(token));return json({ok:true},{'set-cookie':cookie('',0)})}
  if(path==='world-unlock'){
   const row=await first('SELECT id,kind,content FROM posts WHERE id=?',d.id)
