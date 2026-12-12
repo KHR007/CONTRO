@@ -30,7 +30,18 @@ const hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).joi
 const random=n=>hex(crypto.getRandomValues(new Uint8Array(n)))
 const bytes=s=>new TextEncoder().encode(s)
 const digest=async s=>hex(await crypto.subtle.digest('SHA-256',bytes(s)))
-async function derive(p,s){const key=await crypto.subtle.importKey('raw',bytes(p),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:bytes(s),iterations:100000},key,256))}
+async function derive(p,s,iterations=100000){const key=await crypto.subtle.importKey('raw',bytes(p),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:bytes(s),iterations},key,256))}
+const passwordIterations=600000
+const hashPassword=async(p,s)=>'pbkdf2-sha256$'+passwordIterations+'$'+await derive(p,s,passwordIterations)
+async function verifyPassword(p,s,stored){
+ if(typeof stored!=='string'||typeof s!=='string')return false
+ const match=/^pbkdf2-sha256\$(\d+)\$([0-9a-f]{64})$/.exec(stored)
+ if(!match&&!/^[0-9a-f]{64}$/.test(stored))return false
+ const rounds=match?Number(match[1]):100000;if(!Number.isSafeInteger(rounds)||rounds<100000||rounds>1000000)return false
+ const expected=match?match[2]:stored,actual=await derive(p,s,rounds)
+ let difference=0;for(let i=0;i<expected.length;i++)difference|=expected.charCodeAt(i)^actual.charCodeAt(i)
+ return difference===0
+}
 const deletedActivitySQL="action IN ('댓글 삭제','게시글 삭제','티어리스트 삭제','이상형월드컵 삭제','티어리스트 참여 삭제','투표 취소','추천 취소','댓글 반응 취소')"
 const json=(v,headers={})=>Response.json(v,{headers:{'cache-control':'no-store',...headers}})
 export async function api(req,db){
@@ -147,10 +158,13 @@ export async function api(req,db){
   if(path==='join'){
    if(!/^[a-z0-9_]{3,32}$/.test(login)||pw.length<8)err('아이디는 영문·숫자·밑줄 3자 이상, 비밀번호는 8자 이상이어야 합니다.')
    const salt=random(16),nick=clean(d.nick,24)
-   const row=await first('INSERT INTO users(login,nick,salt,hash,nick_key) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id',login,nick,salt,await derive(pw,salt),await nicknameKey(nick));if(!row)err('이미 사용 중인 아이디 또는 닉네임입니다.',409);return session(row.id)
+   const row=await first('INSERT INTO users(login,nick,salt,hash,nick_key) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id',login,nick,salt,await hashPassword(pw,salt),await nicknameKey(nick));if(!row)err('이미 사용 중인 아이디 또는 닉네임입니다.',409);return session(row.id)
   }
   const u=await first('SELECT * FROM users WHERE login=?',login)
-  if(!u?.hash||await derive(pw,u.salt)!==u.hash)err('아이디 또는 비밀번호를 확인해 주세요.',401);return session(u.id)
+  if(!u?.hash){await derive(pw,'00000000000000000000000000000000',passwordIterations);err('아이디 또는 비밀번호를 확인해 주세요.',401)}
+  if(!await verifyPassword(pw,u.salt,u.hash))err('아이디 또는 비밀번호를 확인해 주세요.',401)
+  if(!u.hash.startsWith('pbkdf2-sha256$'+passwordIterations+'$')){const salt=random(16);await run('UPDATE users SET salt=?,hash=? WHERE id=? AND hash=?',salt,await hashPassword(pw,salt),u.id,u.hash)}
+  return session(u.id)
  }
  if(['profile','password','logout'].includes(path))account()
  if(!uid)err('익명 참여를 시작하려면 쿠키를 허용해 주세요.',401)
@@ -194,8 +208,8 @@ export async function api(req,db){
  }
  if(path==='password'){
   const u=await first('SELECT salt,hash FROM users WHERE id=?',uid)
-  if(await derive(clean(d.current,128),u.salt)!==u.hash)err('현재 비밀번호를 확인해 주세요.')
-  const salt=random(16);await db.batch([q('UPDATE users SET hash=?,salt=? WHERE id=?',await derive(clean(d.password,128,8),salt),salt,uid),q('DELETE FROM sessions WHERE uid=?',uid)]);return session(uid)
+  if(!await verifyPassword(clean(d.current,128),u.salt,u.hash))err('현재 비밀번호를 확인해 주세요.')
+  const salt=random(16);await db.batch([q('UPDATE users SET hash=?,salt=? WHERE id=?',await hashPassword(clean(d.password,128,8),salt),salt,uid),q('DELETE FROM sessions WHERE uid=?',uid)]);return session(uid)
  }
  if(path==='draft'){
   if(!/^[a-zA-Z0-9-]{16,64}$/.test(d.key)||!['post','tier','world'].includes(d.type))err('임시저장 요청을 확인하세요.')

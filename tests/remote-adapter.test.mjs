@@ -3,6 +3,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import {remoteDatabase} from '../lib/remote-sqlite.mjs'
 import {handle} from '../api.mjs'
+import {rateLimit} from '../lib/rate-limit.mjs'
 
 const sqlite=new DatabaseSync(':memory:')
 const unbox=v=>v.type==='null'?null:v.type==='integer'?Number(v.value):v.value
@@ -22,7 +23,7 @@ async function fakeFetch(url,options){
  return Response.json({baton:null,results:[{type:'ok',response:{type:'batch',result:{step_results:results,step_errors:errors}}},{type:'ok',response:{type:'close'}}]})
 }
 const db=remoteDatabase({url:'libsql://example.turso.io',authToken:'test',fetcher:fakeFetch})
-const migrations=['0000_contro.sql','0001_profiles.sql','0002_community.sql','0003_activity.sql','0004_world.sql','0005_world_access.sql','0006_poll_privacy.sql'].flatMap(f=>readFileSync(new URL('../drizzle/'+f,import.meta.url),'utf8').split('--> statement-breakpoint').map(s=>s.trim()).filter(Boolean))
+const migrations=['0000_contro.sql','0001_profiles.sql','0002_community.sql','0003_activity.sql','0004_world.sql','0005_world_access.sql','0006_poll_privacy.sql','0007_rate_limits.sql'].flatMap(f=>readFileSync(new URL('../drizzle/'+f,import.meta.url),'utf8').split('--> statement-breakpoint').map(s=>s.trim()).filter(Boolean))
 await db.batch(migrations.map(sql=>db.prepare(sql).bind()))
 assert.equal((await db.prepare('PRAGMA foreign_keys').bind().first()).foreign_keys,1)
 await assert.rejects(db.batch([db.prepare("INSERT INTO users(login,nick) VALUES('rollback-user','rollback-nick')").bind(),db.prepare('INSERT INTO missing_table VALUES(1)').bind()]))
@@ -43,6 +44,18 @@ assert.equal((await db.prepare('SELECT COUNT(*) n FROM ballots').bind().first())
 const signup=await call('join',{login:'sampleuser',nick:'샘플사용자',password:'example-password'})
 const account=signup.response.headers.get('set-cookie').split(';')[0]
 const profile=await call('profile',undefined,account);assert.equal(profile.body.me.nick,'샘플사용자')
+assert.match((await db.prepare("SELECT hash FROM users WHERE login='sampleuser'").bind().first()).hash,/^pbkdf2-sha256\$600000\$/)
+const key=await crypto.subtle.importKey('raw',new TextEncoder().encode('legacy-pass'),'PBKDF2',false,['deriveBits'])
+const legacy=Buffer.from(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new TextEncoder().encode('legacy-salt'),iterations:100000},key,256)).toString('hex')
+await db.prepare('INSERT INTO users(login,nick,salt,hash) VALUES(?,?,?,?)').bind('legacyuser','기존사용자','legacy-salt',legacy).run()
+await call('login',{login:'legacyuser',password:'legacy-pass'})
+assert.match((await db.prepare("SELECT hash FROM users WHERE login='legacyuser'").bind().first()).hash,/^pbkdf2-sha256\$600000\$/)
+const limitedRequest=new Request('https://contro.example/api/login',{method:'POST',headers:{'x-forwarded-for':'192.0.2.42'}})
+for(let i=0;i<20;i++)assert.equal(await rateLimit(limitedRequest,db,'test-secret',10000),null)
+assert((await rateLimit(limitedRequest,db,'test-secret',10000)).retryAfter>0)
+assert.equal((await db.prepare('SELECT COUNT(*) n FROM rate_limits WHERE scope=?').bind('192.0.2.42').first()).n,0)
+assert.equal(await rateLimit(limitedRequest,db,'test-secret',10800),null)
+await assert.rejects(rateLimit(new Request('https://contro.example/api/login',{method:'POST'}),db,'test-secret',10000))
 const board={labels:['S','A','B'],items:[{name:'하나'},{name:'둘'},{name:'셋'},{name:'넷'}],order:[[0],[1],[2,3]]}
 const tier=await call('create',{title:'티어 시험',body:'내용',cats:['기타'],kind:'tier',board,openTemplate:true},account)
 await call('rank',{id:tier.body.id,order:[[2],[1],[0,3]]},account)
@@ -50,4 +63,12 @@ assert.equal((await call('template?id='+tier.body.id,undefined,account)).body.bo
 const world=await call('create',{title:'월드컵 시험',body:'내용',cats:['기타'],kind:'world',board,openTemplate:true},account)
 await call('world-result',{id:world.body.id,winner:2},account)
 assert.equal((await call('world-results?id='+world.body.id,undefined,account)).body[0].winner,2)
+const originalFetch=globalThis.fetch;process.env.TURSO_DATABASE_URL='libsql://example.turso.io';process.env.TURSO_AUTH_TOKEN='test-secret';globalThis.fetch=fakeFetch
+try{
+ const entry=(await import('../api/[...path].mjs')).default
+ const make=headers=>new Request('https://contro.example/api/guest',{method:'POST',headers:{'content-type':'application/json',...headers},body:'{}'})
+ assert.equal((await entry.fetch(make({'x-forwarded-for':'192.0.2.99'}))).status,200)
+ assert.equal((await entry.fetch(make({'x-forwarded-for':'192.0.2.99','sec-fetch-site':'cross-site'}))).status,403)
+ assert.equal((await entry.fetch(make({}))).status,503)
+}finally{globalThis.fetch=originalFetch;delete process.env.TURSO_DATABASE_URL;delete process.env.TURSO_AUTH_TOKEN}
 console.log('PASS: migrations, transaction rollback, foreign keys, account, guest, poll, comments, tier, templates, world cup and cascading delete')
